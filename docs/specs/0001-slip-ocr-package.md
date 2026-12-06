@@ -43,14 +43,15 @@ Package สกัดค่าจาก QR Payload ก่อนเสมอสำ
 
 ### Public seam
 
-One seam for the whole package. Testing it covers QR decoding, engine use, extraction, merging and policy, because everything else is a detail behind it.
+Two seams, one for each thing a caller might already hold: an image, or a QR payload scanned elsewhere.
 
 ```ts
 readSlip(input: ImageInput, options?: ReadSlipOptions): Promise<SlipReading>
+readSlipQr(input: string | { raw: string }, options?: ReadSlipOptions): SlipReading
 readSlips(inputs: ImageInput[], options?: ReadSlipOptions): Promise<SlipReading[]>
 ```
 
-`readSlip` never throws for a bad image or a failed engine. It reports the problem through Warning and Needs Review.
+`readSlip` never throws for a bad image or a failed engine. `readSlipQr` never throws for a payload that is not a QR. Both report the problem through Warning and Needs Review.
 
 ### Shape of a Slip Reading
 
@@ -81,6 +82,10 @@ Money is an integer in satang. `paidAt.display` keeps the string as printed; `pa
 ### What the slip QR carries
 
 The QR printed on a Thai slip is a Slip Verify mini-QR, not a payment QR: root template `00` holding an API type marker, the sending bank code and the transaction reference, plus country `51` and CRC `91`. It carries no amount, no names and no timestamp. Amount, names, channel and time must come from the engine, or from a bank API that is out of scope.
+
+### Interop with tool-promptpay
+
+`tool-promptpay` owns TLV, CRC and payment-QR parsing for this ecosystem, so this package depends on it rather than duplicating those formats. A caller can pass a payload string produced by `generate`, or the object `parse` returns, straight into `readSlipQr`. The slip-verify envelope stays here because it is outside EMVCo.
 
 ### Warning kinds
 

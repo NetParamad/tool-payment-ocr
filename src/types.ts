@@ -58,6 +58,12 @@ export type SlipReading = {
 
 export type ImageInput = Buffer | Uint8Array
 
+/**
+ * A QR payload as a string, or any parsed object that carries its original
+ * payload in `raw` — which is exactly what tool-promptpay's `parse` returns.
+ */
+export type QrPayloadInput = string | { raw: string }
+
 export type ReadSlipOptions = {
   /**
    * Reads text from an image when the QR cannot stand alone. Defaults to no

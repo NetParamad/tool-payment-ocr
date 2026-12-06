@@ -1,5 +1,5 @@
+import { parse as parsePromptPayPayload } from "tool-promptpay"
 import { issuerForBankCode } from "../banks.js"
-import { parseAmountToMinor } from "../normalize/money.js"
 import type { Money } from "../types.js"
 import { crc16CcittFalse, verifyCrc } from "./crc.js"
 import { decodeTlv, findTag, type Tlv } from "./tlv.js"
@@ -16,13 +16,14 @@ export type QrFields = {
 }
 
 const SLIP_VERIFY_CRC_TAG = "91"
-const PAYMENT_CRC_TAG = "63"
 
 /**
  * A slip-verify QR is an index key, not a record: it carries the sending bank
  * and the transaction reference, and nothing about amount, names or time.
+ * This envelope is outside EMVCo, so tool-promptpay reports it as invalid and
+ * this parser owns it.
  */
-function parseSlipVerify(top: Tlv[]): QrFields | null {
+function parseSlipVerify(top: Tlv[], payload: string): QrFields | null {
   const root = findTag(top, "00")
   if (!root) return null
 
@@ -39,46 +40,40 @@ function parseSlipVerify(top: Tlv[]): QrFields | null {
     refNo: transRef,
     amount: null,
     payee: null,
-    crcValid: null,
+    crcValid: verifyCrc(payload, SLIP_VERIFY_CRC_TAG),
   }
 }
 
-function parsePaymentQr(top: Tlv[]): QrFields | null {
-  const merchant = findTag(top, "29") ?? findTag(top, "30")
-  if (!merchant) return null
+/**
+ * A payment QR is not a slip, but a slip image sometimes carries one and a
+ * caller may pass a payload produced by tool-promptpay. Both paths share the
+ * same parser so amount and reference mean the same thing everywhere.
+ */
+function parsePaymentQr(payload: string): QrFields | null {
+  const parsed = parsePromptPayPayload(payload)
+  if (parsed.type === "unknown") return null
 
-  const nested = decodeTlv(merchant) ?? []
-  const additional = findTag(top, "62")
-  const additionalNested = additional ? (decodeTlv(additional) ?? []) : []
-
-  const amountText = findTag(top, "54")
-  const amount = amountText ? parseAmountToMinor(amountText) : null
+  const minor = parsed.amount === undefined ? null : Math.round(parsed.amount * 100)
 
   return {
     kind: "payment",
     issuer: null,
-    refNo: findTag(nested, "02") ?? findTag(additionalNested, "05"),
-    amount,
-    payee: findTag(top, "59"),
-    crcValid: null,
+    refNo: parsed.ref1 ?? null,
+    amount: minor === null ? null : { minor, currency: "THB" },
+    payee: parsed.merchantName ?? null,
+    crcValid: parsed.valid,
   }
 }
 
 export function parseSlipQr(payload: string): QrFields {
   const top = decodeTlv(payload)
-  if (!top) {
-    return { kind: "unknown", issuer: null, refNo: null, amount: null, payee: null, crcValid: null }
-  }
+  if (!top) return unknownFields()
 
-  const slipVerify = parseSlipVerify(top)
-  const fields = slipVerify ?? parsePaymentQr(top)
+  return parseSlipVerify(top, payload) ?? parsePaymentQr(payload) ?? unknownFields()
+}
 
-  if (!fields) {
-    return { kind: "unknown", issuer: null, refNo: null, amount: null, payee: null, crcValid: null }
-  }
-
-  const crcTag = fields.kind === "slip-verify" ? SLIP_VERIFY_CRC_TAG : PAYMENT_CRC_TAG
-  return { ...fields, crcValid: verifyCrc(payload, crcTag) }
+function unknownFields(): QrFields {
+  return { kind: "unknown", issuer: null, refNo: null, amount: null, payee: null, crcValid: null }
 }
 
 export function buildSlipVerifyPayload(bankCode: string, transRef: string): string {

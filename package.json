@@ -1,8 +1,12 @@
 {
   "name": "slip-ocr",
   "version": "0.1.0",
-  "description": "Read Thai payment slips and report what can and cannot be trusted",
+  "description": "อ่านสลิปโอนเงินไทยจากภาพ แล้วบอกว่าค่าไหนเชื่อได้แค่ไหน",
   "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -36,6 +40,7 @@
   },
   "dependencies": {
     "jsqr": "^1.4.0",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "tool-promptpay": "^0.1.3"
   }
 }

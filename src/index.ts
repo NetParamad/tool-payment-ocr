@@ -1,4 +1,10 @@
-export { readSlip } from "./read-slip.js"
+export { readSlip, readSlipQr, readQrPayload } from "./read-slip.js"
+export {
+  generate as generatePromptPayQr,
+  parse as parsePromptPayQr,
+  validate as validatePromptPayQr,
+} from "tool-promptpay"
+export type { ParsedQr as PromptPayQr } from "tool-promptpay"
 export {
   createOpenAiCompatibleEngine,
   typhoonEngine,
@@ -36,6 +42,7 @@ export type {
   Currency,
   ImageInput,
   Money,
+  QrPayloadInput,
   QrStatus,
   ReadSlipOptions,
   SlipFields,

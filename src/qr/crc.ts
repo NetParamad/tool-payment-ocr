@@ -1,24 +1,17 @@
+import { crc16 } from "tool-promptpay"
+
 /**
- * CRC-16/CCITT-FALSE as used by EMVCo and the Thai slip-verify envelope:
- * polynomial 0x1021, initial value 0xFFFF, no reflection, no final XOR.
+ * CRC-16/CCITT-FALSE, shared with tool-promptpay so that a payload built there
+ * verifies here without a second implementation drifting.
  */
 export function crc16CcittFalse(input: string): string {
-  const bytes = new TextEncoder().encode(input)
-  let crc = 0xffff
-
-  for (const byte of bytes) {
-    crc ^= byte << 8
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff
-    }
-  }
-
-  return crc.toString(16).toUpperCase().padStart(4, "0")
+  return crc16(input)
 }
 
 /**
- * Extracts the CRC value and the content it covers. Some bank apps drop a
- * leading zero from a three-character CRC, so short values are left-padded.
+ * Extracts a CRC value and the content it covers. The slip-verify envelope
+ * uses tag `91` where EMVCo uses `63`, and some bank apps drop a leading zero
+ * from a three-character value, so short values are left-padded.
  */
 export function splitCrc(
   payload: string,

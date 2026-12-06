@@ -9,6 +9,7 @@ import { decodeQrWithStatus } from "./qr/scan.js"
 import { parseSlipQr, type QrFields } from "./qr/slip-verify.js"
 import type {
   ImageInput,
+  QrPayloadInput,
   ReadSlipOptions,
   SlipFields,
   SlipReading,
@@ -22,6 +23,7 @@ const PARSED_CONFIDENCE = 0.8
 const EXTRACTED_CONFIDENCE = 0.6
 const REQUIRED_FIELDS: (keyof SlipFields)[] = ["refNo", "amount", "paidAt"]
 const DEFAULT_CONFIDENCE_THRESHOLD = 0.7
+const MISMATCH_TOLERANCE_MS = 60_000
 
 function emptyFields(): SlipFields {
   return {
@@ -73,19 +75,80 @@ function lowConfidenceWarnings(
     if (fields[field] === null) return false
     return (confidence[field] ?? 0) < threshold
   }).map((field) =>
-    warning(
-      "low-confidence",
-      `ค่า ${field} มีความเชื่อมั่นต่ำกว่า ${threshold}`,
-      field,
-    ),
+    warning("low-confidence", `ค่า ${field} มีความเชื่อมั่นต่ำกว่า ${threshold}`, field),
   )
 }
 
-type EngineRead = {
+function fingerprintKey(fields: SlipFields): string | null {
+  return fields.refNo ? `${fields.issuer ?? ""}|${fields.refNo}` : null
+}
+
+type QrReading = {
   fields: SlipFields
   confidence: SlipReading["confidence"]
-  engine: string | null
   warnings: Warning[]
+}
+
+/**
+ * Turns a QR payload into fields and its own warnings. Shared by the image
+ * path and the payload path, so a payload scanned elsewhere reads the same.
+ */
+export function readQrPayload(payload: string): QrReading {
+  const qr = parseSlipQr(payload)
+  const warnings: Warning[] = []
+
+  if (qr.kind === "unknown") {
+    warnings.push(warning("qr-unrecognized", "QR ไม่ใช่รูปแบบสลิปที่รู้จัก"))
+  }
+  if (qr.crcValid === false) {
+    warnings.push(warning("qr-crc-invalid", "ค่า CRC ใน QR ไม่ตรงกับเนื้อหา"))
+  }
+  if (qr.kind === "slip-verify" && qr.issuer === null) {
+    warnings.push(warning("issuer-unknown", "ไม่รู้จักรหัสธนาคารผู้ส่ง", "issuer"))
+  }
+
+  const fields = fieldsFromQr(qr)
+  const confidence: SlipReading["confidence"] = {}
+  const base = qr.crcValid === false ? QR_CONFIDENCE_SUSPECT_CRC : QR_CONFIDENCE
+  if (fields.refNo !== null) confidence.refNo = base
+  if (fields.issuer !== null) confidence.issuer = base
+  if (fields.amount !== null) confidence.amount = base
+  if (fields.payee !== null) confidence.payee = base
+
+  return { fields, confidence, warnings }
+}
+
+function payloadOf(input: QrPayloadInput): string {
+  return typeof input === "string" ? input : input.raw
+}
+
+/**
+ * Reads a slip straight from a QR payload, without an image and without an
+ * engine. Use this when the QR was scanned elsewhere, including payloads
+ * produced by tool-promptpay's `generate`.
+ */
+export function readSlipQr(
+  input: QrPayloadInput,
+  options: ReadSlipOptions = {},
+): SlipReading {
+  const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
+  const reading = readQrPayload(payloadOf(input))
+
+  const missing = missingFieldWarnings(reading.fields)
+  const weak = lowConfidenceWarnings(reading.fields, reading.confidence, threshold)
+  const warnings = [...reading.warnings, ...missing, ...weak]
+
+  return {
+    fields: isBlank(reading.fields) ? null : reading.fields,
+    confidence: reading.confidence,
+    warnings,
+    needsReview:
+      missing.length > 0 ||
+      weak.length > 0 ||
+      warnings.some((item) => item.code === "qr-crc-invalid"),
+    fingerprint: fingerprintFor(fingerprintKey(reading.fields)),
+    source: { qr: "read", engine: null },
+  }
 }
 
 function pick(raw: RawSlipFields, keys: (keyof RawSlipFields)[]): RawSlipFields {
@@ -94,6 +157,13 @@ function pick(raw: RawSlipFields, keys: (keyof RawSlipFields)[]): RawSlipFields 
     if (raw[key]) out[key] = raw[key]
   }
   return out
+}
+
+type EngineRead = {
+  fields: SlipFields
+  confidence: SlipReading["confidence"]
+  engine: string | null
+  warnings: Warning[]
 }
 
 /**
@@ -149,8 +219,6 @@ async function readWithEngine(
   return { fields, confidence, engine: engine.name, warnings }
 }
 
-const MISMATCH_TOLERANCE_MS = 60_000
-
 /**
  * Compares a QR-derived value with an engine-derived one. Two readings of the
  * same transaction can differ by a little clock drift, so times get a minute
@@ -200,8 +268,8 @@ function mergeEngineIntoQr(
 }
 
 /**
- * Reads one slip. Never throws for a bad image, a missing QR or an engine
- * failure: every problem is reported as a warning plus a needsReview value.
+ * Reads one slip from an image. Never throws for a bad image, a missing QR or
+ * an engine failure: every problem is a warning plus a needsReview value.
  */
 export async function readSlip(
   input: ImageInput,
@@ -226,14 +294,13 @@ export async function readSlip(
   }
 
   const scanned = await decodeQrWithStatus(pixels)
-  const warnings: Warning[] = []
 
   if (scanned.status !== "read" || !scanned.payload) {
-    warnings.push(
+    const warnings: Warning[] = [
       scanned.status === "unreadable"
         ? warning("qr-unreadable", "พบ QR ในภาพแต่อ่านข้อมูลไม่ได้")
         : warning("qr-absent", "ไม่พบ QR ในภาพ"),
-    )
+    ]
 
     if (!engine) {
       return {
@@ -274,24 +341,9 @@ export async function readSlip(
     }
   }
 
-  const qr = parseSlipQr(scanned.payload)
-  if (qr.kind === "unknown") {
-    warnings.push(warning("qr-unrecognized", "QR ไม่ใช่รูปแบบสลิปที่รู้จัก"))
-  }
-  if (qr.crcValid === false) {
-    warnings.push(warning("qr-crc-invalid", "ค่า CRC ใน QR ไม่ตรงกับเนื้อหา"))
-  }
-  if (qr.kind === "slip-verify" && qr.issuer === null) {
-    warnings.push(warning("issuer-unknown", "ไม่รู้จักรหัสธนาคารผู้ส่ง", "issuer"))
-  }
-
-  const fields = fieldsFromQr(qr)
-  const confidence: SlipReading["confidence"] = {}
-  const base = qr.crcValid === false ? QR_CONFIDENCE_SUSPECT_CRC : QR_CONFIDENCE
-  if (fields.refNo !== null) confidence.refNo = base
-  if (fields.issuer !== null) confidence.issuer = base
-  if (fields.amount !== null) confidence.amount = base
-  if (fields.payee !== null) confidence.payee = base
+  const reading = readQrPayload(scanned.payload)
+  const warnings = [...reading.warnings]
+  const { fields, confidence } = reading
 
   let engineName: string | null = null
   if (engine) {
@@ -305,8 +357,6 @@ export async function readSlip(
   const weak = lowConfidenceWarnings(fields, confidence, threshold)
   warnings.push(...missing, ...weak)
 
-  const mismatch = warnings.some((item) => item.code === "qr-engine-mismatch")
-
   return {
     fields,
     confidence,
@@ -314,12 +364,8 @@ export async function readSlip(
     needsReview:
       missing.length > 0 ||
       weak.length > 0 ||
-      mismatch ||
-      warnings.some((item) => item.code === "qr-crc-invalid"),
-    fingerprint: fingerprintFor(
-      fields.refNo ? `${fields.issuer ?? ""}|${fields.refNo}` : null,
-      bytes,
-    ),
+      warnings.some((item) => item.code === "qr-engine-mismatch" || item.code === "qr-crc-invalid"),
+    fingerprint: fingerprintFor(fingerprintKey(fields), bytes),
     source: { qr: "read", engine: engineName },
   }
 }

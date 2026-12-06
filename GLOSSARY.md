@@ -40,6 +40,14 @@ _Avoid_: Bank, provider, source
 ข้อมูล TLV ที่ฝังอยู่ใน QR บน Slip ตามรูปแบบ Slip Verify ของธนาคารไทย เก็บรหัสธนาคารผู้ส่งและ Ref No เท่านั้น
 _Avoid_: QR data, barcode, qr string, payment QR
 
+**Slip Verify QR**:
+QR ที่พิมพ์บน Slip ทำหน้าที่เป็นกุญแจให้ bank API ค้นธุรกรรม ไม่ใช่ QR สำหรับจ่ายเงิน
+_Avoid_: Slip QR, verify code
+
+**PromptPay QR**:
+QR สำหรับจ่ายเงินตามมาตรฐาน EMVCo tag 29/30 มีจำนวนเงินและผู้รับ แต่ไม่ใช่หลักฐานว่ามีการโอนเกิดขึ้น
+_Avoid_: Payment QR, transfer QR, QR code
+
 **Engine**:
 ตัวที่อ่านข้อความออกจากภาพสลิป
 _Avoid_: OCR, model, provider

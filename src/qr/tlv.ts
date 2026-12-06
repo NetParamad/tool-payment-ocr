@@ -1,38 +1,26 @@
+import { TlvError, encodeTag, parseTlv as parsePromptPayTlv } from "tool-promptpay"
+
 export type Tlv = {
   tag: string
   value: string
 }
 
 /**
- * Decodes a TLV string of `tag(2) length(2) value`. Returns null when the
- * string does not line up with its declared lengths, which is the signal that
- * the payload has been tampered with or truncated.
+ * Decodes a TLV string of `tag(2) length(2) value`. Delegates to
+ * tool-promptpay, which owns the one implementation of this format in the
+ * ecosystem, and turns its throw into a null so callers keep a value-style API.
  */
 export function decodeTlv(input: string): Tlv[] | null {
-  const out: Tlv[] = []
-  let offset = 0
-
-  while (offset < input.length) {
-    if (offset + 4 > input.length) return null
-
-    const tag = input.slice(offset, offset + 2)
-    const lengthText = input.slice(offset + 2, offset + 4)
-    if (!/^\d{2}$/.test(lengthText)) return null
-
-    const length = Number(lengthText)
-    const start = offset + 4
-    const end = start + length
-    if (end > input.length) return null
-
-    out.push({ tag, value: input.slice(start, end) })
-    offset = end
+  try {
+    return parsePromptPayTlv(input).map(({ id, value }) => ({ tag: id, value }))
+  } catch (error) {
+    if (error instanceof TlvError) return null
+    throw error
   }
-
-  return out
 }
 
 export function encodeTlv(tag: string, value: string): string {
-  return `${tag}${String(value.length).padStart(2, "0")}${value}`
+  return encodeTag(tag, value)
 }
 
 export function findTag(tlvs: Tlv[], tag: string): string | null {

@@ -1,6 +1,6 @@
 {
   "name": "tool-payment-ocr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "อ่านสลิปโอนเงินไทยจากภาพ แล้วบอกว่าค่าไหนเชื่อได้แค่ไหน",
   "type": "module",
   "sideEffects": false,
@@ -20,7 +20,7 @@
     }
   },
   "bin": {
-    "tool-payment-ocr-serve": "./dist/serve.js"
+    "tool-payment-ocr-serve": "dist/serve.js"
   },
   "files": [
     "dist"

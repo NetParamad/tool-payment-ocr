@@ -1,5 +1,7 @@
-export type Currency = "THB"
+import type { Engine } from "./engine/types.js"
+import type { FieldExtractor } from "./extract/llm.js"
 
+export type Currency = "THB"
 export type Money = {
   minor: number
   currency: Currency
@@ -57,6 +59,20 @@ export type SlipReading = {
 export type ImageInput = Buffer | Uint8Array
 
 export type ReadSlipOptions = {
-  /** Override where values came from; used by later tickets and by tests. */
-  engine?: unknown
+  /**
+   * Reads text from an image when the QR cannot stand alone. Defaults to no
+   * engine, so a member of the package never reaches the network unless the
+   * caller configured it.
+   */
+  engine?: Engine
+  /**
+   * A schema-constrained second call that fills fields the deterministic
+   * parser could not read. Optional: without it, missing fields stay missing.
+   */
+  fieldExtractor?: FieldExtractor
+  /**
+   * Fields at or below this confidence, and required fields that are absent,
+   * push the reading into review. Defaults to 0.7.
+   */
+  confidenceThreshold?: number
 }

@@ -1,11 +1,37 @@
 export { readSlip } from "./read-slip.js"
+export {
+  createOpenAiCompatibleEngine,
+  typhoonEngine,
+  DEFAULT_BASE_URL,
+  DEFAULT_MODEL,
+  DEFAULT_TIMEOUT_MS,
+  TRANSCRIBE_PROMPT,
+} from "./engine/openai-compatible.js"
+export { isEngineFailure } from "./engine/types.js"
+export type {
+  Engine,
+  EngineError,
+  EngineErrorKind,
+  EngineImage,
+  EngineResult,
+} from "./engine/types.js"
+export {
+  createOpenAiFieldExtractor,
+  typhoonFieldExtractor,
+  buildExtractionPrompt,
+} from "./extract/llm.js"
+export type { FieldExtractor, FieldExtractionInput, OpenAiFieldExtractorOptions } from "./extract/llm.js"
+export { parseSlipText } from "./extract/parse-text.js"
+export { normalizeRawFields, issuerFromText } from "./extract/raw.js"
+export type { RawSlipFields } from "./extract/raw.js"
+export type { OpenAiCompatibleEngineOptions } from "./engine/openai-compatible.js"
 export { buildSlipVerifyPayload, parseSlipQr } from "./qr/slip-verify.js"
 export { crc16CcittFalse, verifyCrc } from "./qr/crc.js"
 export { encodeTlv, decodeTlv } from "./qr/tlv.js"
 export { parseAmountToMinor, formatMinor } from "./normalize/money.js"
 export { parseThaiDateTime, normalizeYear } from "./normalize/date.js"
 export { toArabicDigits } from "./normalize/digits.js"
-export { BANK_CODES } from "./banks.js"
+export { BANK_CODES, BANK_NAMES } from "./banks.js"
 export type {
   Currency,
   ImageInput,

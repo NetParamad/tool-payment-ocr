@@ -19,3 +19,20 @@ export const BANK_CODES: Record<string, string> = {
 export function issuerForBankCode(code: string): string | null {
   return BANK_CODES[code] ?? null
 }
+
+/**
+ * Bank names as they appear on printed slips, Thai and English. Ordered from
+ * most specific to least, because several banks share a common word.
+ */
+export const BANK_NAMES: [RegExp, string][] = [
+  [/กสิกร|kasikorn|kbank|k\s*plus/i, "Kasikornbank"],
+  [/กรุงไทย|krung\s*thai|krungthai|\bktb\b/i, "Krung Thai Bank"],
+  [/กรุงเทพ|bangkok\s*bank|\bbbl\b/i, "Bangkok Bank"],
+  [/ไทยพาณิชย์|siam\s*commercial|\bscb\b|scb\s*easy/i, "Siam Commercial Bank"],
+  [/ทหารไทยธนชาต|tmbthanachart|\bttb\b|ทหารไทย/i, "TMBThanachart Bank"],
+  [/กรุงศรี|ayudhya|krungsri|\bbay\b/i, "Bank of Ayudhya"],
+  [/ออมสิน|government\s*savings|\bgsb\b/i, "Government Savings Bank"],
+  [/เพื่อการเกษตร|baac/i, "Bank for Agriculture and Agricultural Cooperatives"],
+  [/ซีไอเอ็มบี|cimb/i, "CIMB Thai Bank"],
+  [/ยูโอบี|uob/i, "United Overseas Bank"],
+]

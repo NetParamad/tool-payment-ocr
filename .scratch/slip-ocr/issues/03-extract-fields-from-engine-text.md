@@ -4,11 +4,15 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Markdown from the engine yields issuer, ref number, amount, payment time, payer, payee, channel and fee where the slip shows them
-- [ ] Amounts are parsed to satang, including formats with thousand separators and the Thai baht sign
-- [ ] Thai numerals and Buddhist-era dates are normalized the same way the QR path normalizes them
-- [ ] The second model call is skipped when the deterministic pass already produced every required field
-- [ ] The second model call runs and can supply missing fields when the deterministic pass leaves gaps
-- [ ] A slip whose text cannot be parsed returns a reading with missing fields, the `missing-field` warning and needsReview true
+- [x] Markdown from the engine yields issuer, ref number, amount, payment time, payer, payee, channel and fee where the slip shows them
+- [x] Amounts are parsed to satang, including thousand separators and the baht sign
+- [x] Thai numerals and Buddhist-era dates are normalized the same way the QR path normalizes them
+- [x] The second model call is skipped when the deterministic pass already produced every required field
+- [x] The second model call runs and supplies only the fields the parse missed
+- [x] The second call cannot overwrite a value the parser already read
+- [x] A slip whose text cannot be parsed returns a reading with missing fields, the `missing-field` warning and needsReview true
+- [x] A parser that cannot find a labelled amount does not guess one from an unlabelled number
+
+**Evidence:** `pnpm check` → 38 passing at the time this ticket closed; `test/extract.test.ts` covers the parse, the skip, the fill and the failure paths.

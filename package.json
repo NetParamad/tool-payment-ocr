@@ -13,7 +13,14 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./service": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js"
     }
+  },
+  "bin": {
+    "slip-ocr-serve": "./dist/serve.js"
   },
   "files": [
     "dist"
@@ -21,7 +28,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "check": "tsc --noEmit && vitest run"
+    "check": "tsc --noEmit && vitest run",
+    "corpus": "pnpm build && node scripts/corpus.mjs",
+    "corpus:build": "pnpm build && node scripts/build-corpus.mjs",
+    "serve": "node dist/serve.js"
   },
   "keywords": [
     "thai",

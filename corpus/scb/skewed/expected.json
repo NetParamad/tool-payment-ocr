@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "scb",
+  "condition": "skewed",
+  "expected": {
+    "issuer": "Siam Commercial Bank",
+    "refNo": "01400000000000000007",
+    "amount": {
+      "minor": 730050,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2024-07-08T08:16:00.000Z"
+    }
+  }
+}

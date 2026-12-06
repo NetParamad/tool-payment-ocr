@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "krungthai",
+  "condition": "clean",
+  "expected": {
+    "issuer": "Krung Thai Bank",
+    "refNo": "00600000000000000011",
+    "amount": {
+      "minor": 1134450,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2024-11-12T04:20:00.000Z"
+    }
+  }
+}

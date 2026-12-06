@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "bangkok-bank",
+  "condition": "screenshot",
+  "expected": {
+    "issuer": "Bangkok Bank",
+    "refNo": "00200000000000000009",
+    "amount": {
+      "minor": 932250,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2024-09-10T02:18:00.000Z"
+    }
+  }
+}

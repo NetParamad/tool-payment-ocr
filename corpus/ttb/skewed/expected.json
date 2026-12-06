@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "ttb",
+  "condition": "skewed",
+  "expected": {
+    "issuer": "TMBThanachart Bank",
+    "refNo": "01100000000000000016",
+    "amount": {
+      "minor": 1639950,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2025-04-17T09:25:00.000Z"
+    }
+  }
+}

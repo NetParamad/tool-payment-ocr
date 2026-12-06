@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "kasikornbank",
+  "condition": "skewed",
+  "expected": {
+    "issuer": "Kasikornbank",
+    "refNo": "00400000000000000004",
+    "amount": {
+      "minor": 426750,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2025-04-05T05:13:00.000Z"
+    }
+  }
+}

@@ -94,6 +94,39 @@ type SlipReading = {
 
 ความเชื่อมั่นเริ่มต้น: QR `0.99`, parse ข้อความ `0.8`, second-pass `0.6` และ `confidenceThreshold` เริ่มต้น `0.7`
 
+## อ่านหลายสลิปพร้อมกัน
+
+```ts
+import { readSlips } from "slip-ocr"
+
+const readings = await readSlips(buffers, { engine, concurrency: 4 })
+// results เรียงตาม input, ไฟล์เสีย 1 ไฟล์ไม่ทำให้ batch ล้ม
+```
+
+## HTTP service
+
+```bash
+OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 slip-ocr-serve
+```
+
+| route | body | ผล |
+|---|---|---|
+| `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
+| `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [...] }` |
+| `GET /health` | — | `{ "ok": true }` |
+
+Request ที่ผิดรูปแบบได้ 4xx ส่วนสลิปที่อ่านไม่ได้ได้ 200 พร้อม reading ที่ติด warning — service ไม่เขียนภาพลงดิสก์และไม่ log เนื้อหาภาพ
+
+## วัดความแม่นยำ
+
+```bash
+pnpm corpus:build   # สร้าง synthetic fixtures 5 ธนาคาร × 3 สภาพ
+pnpm corpus         # รายงาน accuracy ต่อ field ต่อธนาคาร
+SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus   # วัด engine จริง
+```
+
+ค่าเริ่มต้นจะ **replay** ข้อความจาก `text.txt` ของแต่ละ fixture ทำให้วัดได้ว่า pipeline (QR + parse + merge + policy) ทำงานถูก ไม่ใช่วัดตัว model ถ้าอยากวัด model ให้ตั้ง `SLIP_OCR_ENGINE_URL`
+
 ## Engine
 
 ค่าเริ่มต้นคือ Typhoon OCR ผ่าน API ที่เข้ากันได้กับ OpenAI — self-host ด้วย vLLM:

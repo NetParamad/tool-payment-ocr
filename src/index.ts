@@ -1,4 +1,8 @@
 export { readSlip, readSlipQr, readQrPayload } from "./read-slip.js"
+export { readSlips } from "./batch.js"
+export type { ReadSlipsOptions } from "./batch.js"
+export { createSlipServer, createSlipHandler } from "./http.js"
+export type { SlipServerOptions } from "./http.js"
 export {
   generate as generatePromptPayQr,
   parse as parsePromptPayQr,

@@ -1,0 +1,16 @@
+{
+  "sanitized": true,
+  "issuer": "bangkok-bank",
+  "condition": "skewed",
+  "expected": {
+    "issuer": "Bangkok Bank",
+    "refNo": "00200000000000000010",
+    "amount": {
+      "minor": 1033350,
+      "currency": "THB"
+    },
+    "paidAt": {
+      "iso": "2025-10-11T03:19:00.000Z"
+    }
+  }
+}

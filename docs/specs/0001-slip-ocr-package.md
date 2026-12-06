@@ -87,6 +87,14 @@ The QR printed on a Thai slip is a Slip Verify mini-QR, not a payment QR: root t
 
 `tool-promptpay` owns TLV, CRC and payment-QR parsing for this ecosystem, so this package depends on it rather than duplicating those formats. A caller can pass a payload string produced by `generate`, or the object `parse` returns, straight into `readSlipQr`. The slip-verify envelope stays here because it is outside EMVCo.
 
+### Batch and service
+
+`readSlips` keeps a bounded number of readings in flight and returns results in input order; a failure in one slot never rejects the batch. The HTTP service is the same behaviour behind `node:http`, shipped as a second entry of the same package plus a `slip-ocr-serve` bin, so there is one artifact to publish. Malformed requests get an error status; an unreadable slip is a 200 with a flagged reading.
+
+### Fixture corpus
+
+The corpus holds, per slip, an image, the transcription that a perfect engine would produce, and the expected reading. By default the harness replays the transcription, so the score measures the pipeline; pointing `SLIP_OCR_ENGINE_URL` at a real server measures the model on the same entries. Entries must be marked sanitized, and any long number other than the reference fails the run.
+
 ### Warning kinds
 
 Warnings are typed values, not free text: `invalid-image`, `qr-absent`, `qr-unreadable`, `qr-unrecognized`, `qr-crc-invalid`, `engine-unavailable`, `qr-engine-mismatch`, `low-confidence`, `missing-field`, `issuer-unknown`, `unparsed-date`.
@@ -116,8 +124,10 @@ Engine base URL, model name, API key, timeout and an optional engine override ar
 - Tests exercise the public seam only. A test knows nothing about QR decoders, parsers or adapters.
 - The engine is faked at the HTTP boundary in most tests, so the merge and confidence logic is tested without a GPU or a network.
 - One contract test suite runs against any engine adapter and asserts the adapter returns text for a known image and reports unavailability without throwing.
-- The fixture corpus is the accuracy seam: sanitized real slip images with expected readings, asserting per-field results and reporting accuracy per bank.
+- The fixture corpus is the accuracy seam: sanitized slip images with expected readings, asserting per-field results and reporting accuracy per bank.
 - Good tests assert behaviour a user can observe: fields extracted, warnings emitted, review flag set. They do not assert internal call order.
+- Batch tests assert input order and a bounded number in flight, not worker internals.
+- Service tests run a real server on an ephemeral port and exercise success, unreadable slip, and malformed request paths.
 
 ## Out of Scope
 

@@ -37,7 +37,3 @@ export function normalizeRawFields(raw: RawSlipFields): Partial<SlipFields> {
 
   return out
 }
-
-export function countFound(fields: Partial<SlipFields>): number {
-  return Object.values(fields).filter((value) => value !== null && value !== undefined).length
-}

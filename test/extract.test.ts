@@ -1,12 +1,7 @@
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import {
-  createOpenAiFieldExtractor,
-  parseSlipText,
-  readSlip,
-  typhoonEngine,
-  type FieldExtractor,
-} from "../src/index.js"
+import { createOpenAiFieldExtractor, readSlip, typhoonEngine, type FieldExtractor } from "../src/index.js"
+import { parseSlipText } from "../src/extract/parse-text.js"
 
 const SLIP_TEXT = `# สลิปโอนเงิน
 ธนาคารกสิกรไทย
@@ -106,7 +101,7 @@ describe("when the transcription is missing a required value", () => {
 จำนวนเงิน 250.00 บาท
 เลขที่รายการ KTB2610021042000123`
 
-  it("calls the second pass with only the missing fields", async () => {
+  it("asks the second pass for every field the parse left empty", async () => {
     const { extractor, calls } = extractorReturning({ paidAt: "06/12/2569 14:30" })
 
     const reading = await readSlip(await blankPng(), {
@@ -115,7 +110,7 @@ describe("when the transcription is missing a required value", () => {
     })
 
     expect(calls).toHaveLength(1)
-    expect(calls[0]!.missing).toEqual(["paidAt"])
+    expect(calls[0]!.missing).toEqual(["paidAt", "payer", "payee", "channel", "fee"])
     expect(reading.fields?.paidAt?.iso).toBe("2026-12-06T07:30:00.000Z")
     expect(reading.confidence.paidAt).toBeCloseTo(0.6)
   })

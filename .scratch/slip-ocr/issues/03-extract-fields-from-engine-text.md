@@ -16,3 +16,5 @@
 - [x] A parser that cannot find a labelled amount does not guess one from an unlabelled number
 
 **Evidence:** `pnpm check` → 38 passing at the time this ticket closed; `test/extract.test.ts` covers the parse, the skip, the fill and the failure paths.
+
+**Note after review:** the second call now runs when a required field is missing *or* was parsed below the threshold, and it is asked for every field the parse left empty (required and optional), still without overwriting a parsed value. See ticket 09.

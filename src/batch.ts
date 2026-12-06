@@ -12,7 +12,7 @@ function fallbackReading(message: string): SlipReading {
   return {
     fields: null,
     confidence: {},
-    warnings: [{ code: "invalid-image", message }],
+    warnings: [{ code: "internal-error", message }],
     needsReview: true,
     fingerprint: null,
     source: { qr: "unreadable", engine: null },

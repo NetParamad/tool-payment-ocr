@@ -1,7 +1,8 @@
 import QRCode from "qrcode"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import { buildSlipVerifyPayload, readSlip } from "../src/index.js"
+import { readSlip } from "../src/index.js"
+import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
 
 async function qrPng(payload: string, width = 360): Promise<Buffer> {
   return QRCode.toBuffer(payload, { type: "png", width, margin: 4, errorCorrectionLevel: "M" })

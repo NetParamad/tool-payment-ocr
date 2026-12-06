@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest"
-import {
-  formatMinor,
-  normalizeYear,
-  parseAmountToMinor,
-  parseThaiDateTime,
-  toArabicDigits,
-} from "../src/index.js"
+import { parseThaiDateTime, normalizeYear } from "../src/normalize/date.js"
+import { toArabicDigits } from "../src/normalize/digits.js"
+import { formatMinor, parseAmountToMinor } from "../src/normalize/money.js"
 
 describe("Thai numerals", () => {
   it("converts Thai digits to Arabic digits", () => {

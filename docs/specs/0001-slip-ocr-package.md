@@ -8,7 +8,7 @@
 
 Package ที่รับภาพสลิปแล้วคืน Slip Reading ซึ่งประกอบด้วย Field ที่สกัดได้, Confidence ต่อ Field, Warning จากสัญญาณที่ตรวจพบ, Fingerprint สำหรับ dedupe และ Needs Review ที่บอกว่าระบบปลายทางควรให้คนตรวจหรือเชื่อได้เลย
 
-Package สกัดค่าจาก QR Payload ก่อนเสมอสำหรับ Field ที่ QR มีจริง (Issuer และ Ref No) และใช้ Engine อ่านข้อความสำหรับ Field ที่เหลือ Engine เลือกได้และตั้งค่าเริ่มต้นเป็น Typhoon OCR
+Package สกัดค่าจาก QR Payload ก่อนเสมอสำหรับ Field ที่ QR มีจริง (Issuer และ Ref No) และใช้ Engine อ่านข้อความสำหรับ Field ที่เหลือ Typhoon OCR เป็น implementation เริ่มต้นของ Engine แต่ผู้เรียกต้องสร้างและส่งเข้ามาเอง เพื่อไม่ให้การอ่าน QR เพียงอย่างเดียวไปเรียกเครือข่ายโดยไม่ตั้งใจ
 
 สำคัญ: QR บนสลิปเป็น Slip Verify mini-QR ที่เก็บแค่ธนาคารผู้ส่งและเลขที่รายการ ไม่มีจำนวนเงิน ไม่มีเวลา การอ่านสลิปจึงไม่ใช่การยืนยันธุรกรรม
 
@@ -33,7 +33,7 @@ Package สกัดค่าจาก QR Payload ก่อนเสมอสำ
 15. As a backend developer, I want a batch call, so that a folder of slips does not need my own concurrency code
 16. As a backend developer, I want an engine failure on one image not to fail the batch, so that one bad file costs me one result
 17. As an ops engineer, I want a thin HTTP service exposing the same reading, so that non-TypeScript systems can use it
-18. As a maintainer, I want a fixture corpus of real slips with expected readings, so that I can measure whether a new engine is actually better
+18. As a maintainer, I want a fixture corpus of sanitized slips with expected readings, so that I can measure whether a new engine is actually better
 19. As a maintainer, I want the corpus harness to report accuracy per field per bank, so that regressions are visible
 20. As a maintainer, I want a contract test that any engine adapter must pass, so that adding a provider is a bounded amount of work
 21. As a security-minded developer, I want the package to send images nowhere by default beyond the engine I configured, so that PII handling is explicit
@@ -89,15 +89,15 @@ The QR printed on a Thai slip is a Slip Verify mini-QR, not a payment QR: root t
 
 ### Batch and service
 
-`readSlips` keeps a bounded number of readings in flight and returns results in input order; a failure in one slot never rejects the batch. The HTTP service is the same behaviour behind `node:http`, shipped as a second entry of the same package plus a `slip-ocr-serve` bin, so there is one artifact to publish. Malformed requests get an error status; an unreadable slip is a 200 with a flagged reading.
+`readSlips` keeps a bounded number of readings in flight and returns results in input order; a failure in one slot never rejects the batch. The HTTP service is the same behaviour behind `node:http`, shipped as a second entry of the same package plus a `slip-ocr-serve` bin, so there is one artifact to publish. Malformed requests get an error status; an unreadable slip is a 200 with a flagged reading. The service also answers `GET /health` for liveness and enforces a body size limit so an unbounded upload cannot exhaust memory.
 
 ### Fixture corpus
 
-The corpus holds, per slip, an image, the transcription that a perfect engine would produce, and the expected reading. By default the harness replays the transcription, so the score measures the pipeline; pointing `SLIP_OCR_ENGINE_URL` at a real server measures the model on the same entries. Entries must be marked sanitized, and any long number other than the reference fails the run.
+The corpus holds, per slip, an image, the transcription that a perfect engine would produce, and the expected reading. The shipped corpus is synthetic: real slips can be dropped into the same layout once they are sanitized. By default the harness replays the transcription, so the score measures the pipeline; pointing `SLIP_OCR_ENGINE_URL` at a real server measures the model on the same entries. Entries must be marked sanitized, and any long number other than the reference fails the run.
 
 ### Warning kinds
 
-Warnings are typed values, not free text: `invalid-image`, `qr-absent`, `qr-unreadable`, `qr-unrecognized`, `qr-crc-invalid`, `engine-unavailable`, `qr-engine-mismatch`, `low-confidence`, `missing-field`, `issuer-unknown`, `unparsed-date`.
+Warnings are typed values, not free text: `invalid-image`, `qr-absent`, `qr-unreadable`, `qr-unrecognized`, `qr-crc-invalid`, `engine-unavailable`, `qr-engine-mismatch`, `low-confidence`, `missing-field`, `issuer-unknown`, `unparsed-date`, `internal-error`.
 
 ### Engine seam
 
@@ -117,7 +117,7 @@ Derived from the issuer and the reference number read from the QR, so that re-en
 
 ### Configuration
 
-Engine base URL, model name, API key, timeout and an optional engine override are passed as options, not read from ambient globals. No network call happens when no engine is configured and the QR path succeeded.
+Engine base URL, model name, API key and timeout are passed to the engine factory, and the resulting Engine is passed as an option, not read from ambient globals. No network call happens when no engine is configured and the QR path succeeded.
 
 ## Testing Decisions
 

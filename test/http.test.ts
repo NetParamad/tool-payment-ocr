@@ -2,7 +2,8 @@ import type { AddressInfo } from "node:net"
 import QRCode from "qrcode"
 import sharp from "sharp"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { buildSlipVerifyPayload, createSlipServer } from "../src/index.js"
+import { createSlipServer } from "../src/index.js"
+import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
 
 let server: ReturnType<typeof createSlipServer>
 let base: string

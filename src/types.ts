@@ -35,6 +35,7 @@ export type WarningCode =
   | "missing-field"
   | "issuer-unknown"
   | "unparsed-date"
+  | "internal-error"
 
 export type Warning = {
   code: WarningCode

@@ -1,6 +1,7 @@
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import { DEFAULT_MODEL, readSlip, typhoonEngine } from "../src/index.js"
+import { readSlip, typhoonEngine } from "../src/index.js"
+import { DEFAULT_MODEL } from "../src/engine/openai-compatible.js"
 import { defineEngineContract } from "./contract/engine-contract.js"
 
 async function blankPng(): Promise<Buffer> {

@@ -16,3 +16,5 @@
 **Evidence:** `pnpm check` → 29 passing. A real `node:http` server on a random port answered a `readSlip` call, and the reading reported `engine: typhoon-ocr`.
 
 **Note:** the transcribed text is received but not yet turned into fields. That is ticket 03.
+
+**Note after review:** "default" means `typhoonEngine()` is the implementation this package ships and documents; a caller still passes it, so a QR-only read never calls the network by accident. See ticket 09 and the spec.

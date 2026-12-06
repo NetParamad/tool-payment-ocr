@@ -91,8 +91,11 @@ type SlipReading = {
 | `issuer-unknown` | ไม่รู้จักรหัสธนาคาร |
 | `unparsed-date` | อ่านวันที่ไม่ได้ |
 | `invalid-image` | ไฟล์ไม่ใช่ภาพที่อ่านได้ |
+| `internal-error` | ความผิดพลาดที่ไม่คาดคิดระหว่างอ่านหนึ่งสลิปใน batch (สลิปอื่น unaffected) |
 
 ความเชื่อมั่นเริ่มต้น: QR `0.99`, parse ข้อความ `0.8`, second-pass `0.6` และ `confidenceThreshold` เริ่มต้น `0.7`
+
+ถ้า CRC ใน QR ไม่ตรง ค่าที่มาจาก QR จะลดเหลือ `0.5` ซึ่งต่ำกว่า threshold เริ่มต้น ทำให้ได้ทั้ง `qr-crc-invalid` และ `low-confidence` และ `needsReview` เป็น `true` เสมอ
 
 ## อ่านหลายสลิปพร้อมกัน
 

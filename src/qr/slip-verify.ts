@@ -2,9 +2,9 @@ import { parse as parsePromptPayPayload } from "tool-promptpay"
 import { issuerForBankCode } from "../banks.js"
 import type { Money } from "../types.js"
 import { crc16CcittFalse, verifyCrc } from "./crc.js"
-import { decodeTlv, findTag, type Tlv } from "./tlv.js"
+import { decodeTlv, encodeTlv, findTag, type Tlv } from "./tlv.js"
 
-export type QrKind = "slip-verify" | "payment" | "unknown"
+export type QrKind = "slip-verify" | "promptpay" | "unknown"
 
 export type QrFields = {
   kind: QrKind
@@ -56,7 +56,7 @@ function parsePaymentQr(payload: string): QrFields | null {
   const minor = parsed.amount === undefined ? null : Math.round(parsed.amount * 100)
 
   return {
-    kind: "payment",
+    kind: "promptpay",
     issuer: null,
     refNo: parsed.ref1 ?? null,
     amount: minor === null ? null : { minor, currency: "THB" },
@@ -77,10 +77,7 @@ function unknownFields(): QrFields {
 }
 
 export function buildSlipVerifyPayload(bankCode: string, transRef: string): string {
-  const root =
-    "0006000001" +
-    `01${String(bankCode.length).padStart(2, "0")}${bankCode}` +
-    `02${String(transRef.length).padStart(2, "0")}${transRef}`
-  const body = `00${String(root.length).padStart(2, "0")}${root}5102TH9104`
+  const root = encodeTlv("00", "000001") + encodeTlv("01", bankCode) + encodeTlv("02", transRef)
+  const body = encodeTlv("00", root) + encodeTlv("51", "TH") + "9104"
   return body + crc16CcittFalse(body)
 }

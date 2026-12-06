@@ -69,7 +69,3 @@ export function parseSlipText(text: string): RawSlipFields {
 
   return raw
 }
-
-export function requiredMissing(raw: RawSlipFields, required: string[]): string[] {
-  return required.filter((field) => !raw[field as keyof RawSlipFields])
-}

@@ -5,7 +5,7 @@ import { mkdir, writeFile, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import QRCode from "qrcode"
 import sharp from "sharp"
-import { buildSlipVerifyPayload } from "../dist/index.js"
+import { buildSlipVerifyPayload } from "../dist/qr/slip-verify.js"
 
 const ROOT = new URL("../corpus/", import.meta.url).pathname
 

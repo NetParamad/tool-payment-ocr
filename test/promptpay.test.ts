@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
-  buildSlipVerifyPayload,
   generatePromptPayQr,
   parsePromptPayQr,
   readSlipQr,
 } from "../src/index.js"
+import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
 
 describe("reads a QR payload produced by tool-promptpay", () => {
   it("reads an amount and merchant name from a PromptPay QR", () => {

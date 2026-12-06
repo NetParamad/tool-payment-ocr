@@ -17,7 +17,7 @@ if (!baseUrl) {
 const engine = typhoonEngine({ baseUrl, ...(apiKey ? { apiKey } : {}) })
 const fieldExtractor = typhoonFieldExtractor({ baseUrl, ...(apiKey ? { apiKey } : {}) })
 
-const server = createSlipServer({ engine, fieldExtractor, concurrency: 4 })
+const server = createSlipServer({ engine, fieldExtractor })
 
 server.listen(port, () => {
   console.error(`slip-ocr listening on http://localhost:${port}`)

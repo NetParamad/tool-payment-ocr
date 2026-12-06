@@ -25,6 +25,14 @@ const REQUIRED_FIELDS: (keyof SlipFields)[] = ["refNo", "amount", "paidAt"]
 const DEFAULT_CONFIDENCE_THRESHOLD = 0.7
 const MISMATCH_TOLERANCE_MS = 60_000
 
+type ReadingParts = {
+  fields: SlipFields
+  confidence: SlipReading["confidence"]
+  warnings: Warning[]
+}
+
+type QrReadingParts = ReadingParts & { fingerprint: string | null }
+
 function emptyFields(): SlipFields {
   return {
     issuer: null,
@@ -36,6 +44,10 @@ function emptyFields(): SlipFields {
     channel: null,
     fee: null,
   }
+}
+
+function setField(fields: SlipFields, key: keyof SlipFields, value: unknown): void {
+  ;(fields as Record<string, unknown>)[key] = value
 }
 
 function fieldsFromQr(qr: QrFields): SlipFields {
@@ -79,21 +91,37 @@ function lowConfidenceWarnings(
   )
 }
 
-function fingerprintKey(fields: SlipFields): string | null {
-  return fields.refNo ? `${fields.issuer ?? ""}|${fields.refNo}` : null
+/**
+ * The one place that decides whether a reading is trustworthy. Every path ends
+ * here, so a caller never sees two slightly different notions of review.
+ */
+function applyPolicy(parts: ReadingParts, threshold: number): ReadingParts & { needsReview: boolean } {
+  const missing = missingFieldWarnings(parts.fields)
+  const weak = lowConfidenceWarnings(parts.fields, parts.confidence, threshold)
+  const warnings = [...parts.warnings, ...missing, ...weak]
+
+  const needsReview =
+    missing.length > 0 ||
+    weak.length > 0 ||
+    warnings.some(
+      (item) =>
+        item.code === "qr-crc-invalid" ||
+        item.code === "qr-engine-mismatch" ||
+        item.code === "qr-unrecognized",
+    )
+
+  return { ...parts, warnings, needsReview }
 }
 
-type QrReading = {
-  fields: SlipFields
-  confidence: SlipReading["confidence"]
-  warnings: Warning[]
+function fingerprintKey(fields: SlipFields): string | null {
+  return fields.refNo ? `${fields.issuer ?? ""}|${fields.refNo}` : null
 }
 
 /**
  * Turns a QR payload into fields and its own warnings. Shared by the image
  * path and the payload path, so a payload scanned elsewhere reads the same.
  */
-export function readQrPayload(payload: string): QrReading {
+export function readQrPayload(payload: string): QrReadingParts {
   const qr = parseSlipQr(payload)
   const warnings: Warning[] = []
 
@@ -115,7 +143,7 @@ export function readQrPayload(payload: string): QrReading {
   if (fields.amount !== null) confidence.amount = base
   if (fields.payee !== null) confidence.payee = base
 
-  return { fields, confidence, warnings }
+  return { fields, confidence, warnings, fingerprint: fingerprintFor(fingerprintKey(fields)) }
 }
 
 function payloadOf(input: QrPayloadInput): string {
@@ -132,21 +160,15 @@ export function readSlipQr(
   options: ReadSlipOptions = {},
 ): SlipReading {
   const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
-  const reading = readQrPayload(payloadOf(input))
-
-  const missing = missingFieldWarnings(reading.fields)
-  const weak = lowConfidenceWarnings(reading.fields, reading.confidence, threshold)
-  const warnings = [...reading.warnings, ...missing, ...weak]
+  const qrParts = readQrPayload(payloadOf(input))
+  const result = applyPolicy(qrParts, threshold)
 
   return {
-    fields: isBlank(reading.fields) ? null : reading.fields,
-    confidence: reading.confidence,
-    warnings,
-    needsReview:
-      missing.length > 0 ||
-      weak.length > 0 ||
-      warnings.some((item) => item.code === "qr-crc-invalid"),
-    fingerprint: fingerprintFor(fingerprintKey(reading.fields)),
+    fields: isBlank(result.fields) ? null : result.fields,
+    confidence: result.confidence,
+    warnings: result.warnings,
+    needsReview: result.needsReview,
+    fingerprint: qrParts.fingerprint,
     source: { qr: "read", engine: null },
   }
 }
@@ -159,29 +181,33 @@ function pick(raw: RawSlipFields, keys: (keyof RawSlipFields)[]): RawSlipFields 
   return out
 }
 
-type EngineRead = {
-  fields: SlipFields
-  confidence: SlipReading["confidence"]
-  engine: string | null
-  warnings: Warning[]
-}
+type EngineRead = ReadingParts & { engine: string | null }
 
 /**
  * Reads one slip through the engine: transcribe, parse the transcription,
- * then ask a second, schema-constrained call only for what the parse missed.
+ * then ask a second, schema-constrained call for what the parse missed. The
+ * second call runs when a required field is absent or was read too weakly to
+ * trust, and it may fill any field the parse left empty, never overwrite one.
  */
 async function readWithEngine(
   engine: Engine,
   extractor: FieldExtractor | undefined,
   bytes: Buffer,
+  threshold: number,
 ): Promise<EngineRead> {
-  const result = await engine.read({ bytes, mimeType: sniffMime(bytes) })
+  let result
+  try {
+    result = await engine.read({ bytes, mimeType: sniffMime(bytes) })
+  } catch (error) {
+    return { fields: emptyFields(), confidence: {}, engine: null, warnings: [unavailable(error)] }
+  }
+
   if (isEngineFailure(result)) {
     return {
       fields: emptyFields(),
       confidence: {},
       engine: null,
-      warnings: [warning("engine-unavailable", result.error.message)],
+      warnings: [warning("engine-unavailable", `เชื่อมต่อ engine ไม่ได้: ${result.error.message}`)],
     }
   }
 
@@ -190,15 +216,33 @@ async function readWithEngine(
   const parsedKeys = (Object.keys(parsed) as (keyof RawSlipFields)[]).filter((key) => parsed[key])
   const parsedFields = normalizeRawFields(pick(parsed, parsedKeys))
 
-  const missing = REQUIRED_FIELDS.filter((field) => parsedFields[field] == null)
+  // A date the slip shows but the parser cannot read is not the same problem as
+  // a date the slip never had, and only one of them is worth a second call.
+  if (parsed.paidAt && parsedFields.paidAt == null) {
+    warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
+  }
+
+  const emptyFieldsList = (Object.keys(emptyFields()) as (keyof SlipFields)[]).filter(
+    (field) => parsedFields[field] == null,
+  )
+  const missingRequired = REQUIRED_FIELDS.filter((field) => parsedFields[field] == null)
+  const weakRequired = REQUIRED_FIELDS.filter(
+    (field) => parsedFields[field] != null && PARSED_CONFIDENCE < threshold,
+  )
 
   let extractedFields: Partial<SlipFields> = {}
-  if (missing.length > 0 && extractor) {
-    const extraction = await extractor.extract({ text: result.text, missing })
-    if ("fields" in extraction) {
-      extractedFields = normalizeRawFields(pick(extraction.fields, missing))
-    } else {
-      warnings.push(warning("engine-unavailable", extraction.error.message))
+  if (extractor && emptyFieldsList.length > 0 && (missingRequired.length > 0 || weakRequired.length > 0)) {
+    try {
+      const extraction = await extractor.extract({ text: result.text, missing: emptyFieldsList })
+      if ("fields" in extraction) {
+        extractedFields = normalizeRawFields(extraction.fields)
+      } else {
+        warnings.push(
+          warning("engine-unavailable", `field extractor ล้มเหลว: ${extraction.error.message}`),
+        )
+      }
+    } catch (error) {
+      warnings.push(unavailable(error))
     }
   }
 
@@ -211,12 +255,17 @@ async function readWithEngine(
   for (const key of Object.keys(extractedFields) as (keyof SlipFields)[]) {
     const value = extractedFields[key]
     if (value !== undefined && value !== null && fields[key] === null) {
-      ;(fields as Record<string, unknown>)[key] = value
+      setField(fields, key, value)
       confidence[key] = EXTRACTED_CONFIDENCE
     }
   }
 
   return { fields, confidence, engine: engine.name, warnings }
+}
+
+function unavailable(error: unknown): Warning {
+  const message = error instanceof Error ? error.message : String(error)
+  return warning("engine-unavailable", `เชื่อมต่อ engine ไม่ได้: ${message}`)
 }
 
 /**
@@ -236,35 +285,37 @@ function valuesAgree(key: keyof SlipFields, left: unknown, right: unknown): bool
     return Number.isFinite(delta) && delta <= MISMATCH_TOLERANCE_MS
   }
 
-  const normalize = (value: unknown) =>
-    String(value).replace(/\s+/g, " ").trim().toLowerCase()
+  const normalize = (value: unknown) => String(value).replace(/\s+/g, " ").trim().toLowerCase()
   return normalize(left) === normalize(right)
 }
 
 /** QR wins the value; the engine fills gaps. A disagreement becomes a warning. */
-function mergeEngineIntoQr(
-  fields: SlipFields,
-  confidence: SlipReading["confidence"],
-  engineRead: EngineRead,
-  warnings: Warning[],
-): void {
+function mergeEngineIntoQr(parts: ReadingParts, engineRead: EngineRead): void {
   for (const key of Object.keys(engineRead.fields) as (keyof SlipFields)[]) {
     const engineValue = engineRead.fields[key]
     if (engineValue === null || engineValue === undefined) continue
 
-    const qrValue = fields[key]
+    const qrValue = parts.fields[key]
     if (qrValue === null) {
-      ;(fields as Record<string, unknown>)[key] = engineValue
-      confidence[key] = engineRead.confidence[key] ?? EXTRACTED_CONFIDENCE
+      setField(parts.fields, key, engineValue)
+      parts.confidence[key] = engineRead.confidence[key] ?? EXTRACTED_CONFIDENCE
       continue
     }
 
     if (!valuesAgree(key, qrValue, engineValue)) {
-      warnings.push(
+      parts.warnings.push(
         warning("qr-engine-mismatch", `QR กับข้อความบนสลิปให้ค่า ${key} ไม่ตรงกัน`, key),
       )
     }
   }
+}
+
+function readingFor(
+  fields: SlipFields,
+  confidence: SlipReading["confidence"],
+  warnings: Warning[],
+): ReadingParts {
+  return { fields, confidence, warnings }
 }
 
 /**
@@ -294,78 +345,49 @@ export async function readSlip(
   }
 
   const scanned = await decodeQrWithStatus(pixels)
+  const hasQr = scanned.status === "read" && scanned.payload !== null
 
-  if (scanned.status !== "read" || !scanned.payload) {
-    const warnings: Warning[] = [
-      scanned.status === "unreadable"
-        ? warning("qr-unreadable", "พบ QR ในภาพแต่อ่านข้อมูลไม่ได้")
-        : warning("qr-absent", "ไม่พบ QR ในภาพ"),
-    ]
-
-    if (!engine) {
-      return {
-        fields: null,
-        confidence: {},
-        warnings: [...warnings, ...missingFieldWarnings(emptyFields())],
-        needsReview: true,
-        fingerprint: fingerprintFor(null, bytes),
-        source: { qr: scanned.status, engine: null },
-      }
-    }
-
-    const engineRead = await readWithEngine(engine, options.fieldExtractor, bytes)
-    warnings.push(...engineRead.warnings)
-
-    if (isBlank(engineRead.fields)) {
-      return {
-        fields: null,
-        confidence: engineRead.confidence,
-        warnings: [...warnings, ...missingFieldWarnings(emptyFields())],
-        needsReview: true,
-        fingerprint: fingerprintFor(null, bytes),
-        source: { qr: scanned.status, engine: engineRead.engine },
-      }
-    }
-
-    const missing = missingFieldWarnings(engineRead.fields)
-    const weak = lowConfidenceWarnings(engineRead.fields, engineRead.confidence, threshold)
-    warnings.push(...missing, ...weak)
-
-    return {
-      fields: engineRead.fields,
-      confidence: engineRead.confidence,
-      warnings,
-      needsReview: missing.length > 0 || weak.length > 0 || engineRead.engine === null,
-      fingerprint: fingerprintFor(null, bytes),
-      source: { qr: scanned.status, engine: engineRead.engine },
-    }
+  let qrFingerprint: string | null = null
+  let parts: ReadingParts
+  if (hasQr) {
+    const qrParts = readQrPayload(scanned.payload!)
+    qrFingerprint = qrParts.fingerprint
+    parts = qrParts
+  } else {
+    parts = readingFor(emptyFields(), {}, [
+      warning(
+        scanned.status === "unreadable" ? "qr-unreadable" : "qr-absent",
+        scanned.status === "unreadable" ? "พบ QR ในภาพแต่อ่านข้อมูลไม่ได้" : "ไม่พบ QR ในภาพ",
+      ),
+    ])
   }
-
-  const reading = readQrPayload(scanned.payload)
-  const warnings = [...reading.warnings]
-  const { fields, confidence } = reading
 
   let engineName: string | null = null
   if (engine) {
-    const engineRead = await readWithEngine(engine, options.fieldExtractor, bytes)
-    warnings.push(...engineRead.warnings)
+    const engineRead = await readWithEngine(engine, options.fieldExtractor, bytes, threshold)
     engineName = engineRead.engine
-    mergeEngineIntoQr(fields, confidence, engineRead, warnings)
+    if (hasQr) {
+      parts.warnings.push(...engineRead.warnings)
+      mergeEngineIntoQr(parts, engineRead)
+    } else if (!isBlank(engineRead.fields)) {
+      parts = {
+        fields: engineRead.fields,
+        confidence: engineRead.confidence,
+        warnings: [...parts.warnings, ...engineRead.warnings],
+      }
+    } else {
+      parts.warnings.push(...engineRead.warnings)
+    }
   }
 
-  const missing = missingFieldWarnings(fields)
-  const weak = lowConfidenceWarnings(fields, confidence, threshold)
-  warnings.push(...missing, ...weak)
+  const result = applyPolicy(parts, threshold)
 
   return {
-    fields,
-    confidence,
-    warnings,
-    needsReview:
-      missing.length > 0 ||
-      weak.length > 0 ||
-      warnings.some((item) => item.code === "qr-engine-mismatch" || item.code === "qr-crc-invalid"),
-    fingerprint: fingerprintFor(fingerprintKey(fields), bytes),
-    source: { qr: "read", engine: engineName },
+    fields: isBlank(result.fields) ? null : result.fields,
+    confidence: result.confidence,
+    warnings: result.warnings,
+    needsReview: result.needsReview,
+    fingerprint: qrFingerprint ?? fingerprintFor(null, bytes),
+    source: { qr: scanned.status, engine: engineName },
   }
 }

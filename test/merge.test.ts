@@ -1,13 +1,10 @@
 import QRCode from "qrcode"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import {
-  buildSlipVerifyPayload,
-  crc16CcittFalse,
-  encodeTlv,
-  readSlip,
-  typhoonEngine,
-} from "../src/index.js"
+import { readSlip, typhoonEngine } from "../src/index.js"
+import { crc16CcittFalse } from "../src/qr/crc.js"
+import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
+import { encodeTlv } from "../src/qr/tlv.js"
 
 const TRANS_REF = "016275104552BTF04999"
 

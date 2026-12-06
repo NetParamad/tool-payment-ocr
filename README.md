@@ -1,180 +1,402 @@
-# slip-ocr
+[EN](README.md) | [TH](README.th.md)
 
-อ่านสลิปโอนเงินไทยจากภาพ แล้วคืนค่าที่สกัดได้พร้อมบอกว่าค่าไหนเชื่อได้แค่ไหน
+<h1 align="center">slip-ocr</h1>
 
-อ่านจาก QR ก่อนเสมอ (ไม่ต้องใช้ model ไม่ต้องต่อเน็ต) แล้วใช้ OCR เติมส่วนที่ QR ไม่มี — เพราะ QR บนสลิปเป็น **Slip Verify mini-QR** ที่เก็บแค่ธนาคารผู้ส่งกับเลขที่รายการ ไม่มีจำนวนเงินและไม่มีเวลา
+<p align="center">
+  Read a Thai payment slip from an image and get back the fields, each tagged with how much you should trust it.
+</p>
 
-> **อ่านสลิปไม่ใช่การยืนยันธุรกรรม** CRC ใน QR ไม่ใช่ลายเซ็น ใครก็สร้าง payload ที่ผ่าน CRC ได้ การยืนยันว่ามีการโอนจริงต้องเรียก bank API
+<p align="center">
+  <a href="https://www.npmjs.com/package/slip-ocr"><strong>npmjs.com/package/slip-ocr</strong></a>
+</p>
 
-## ติดตั้ง
+<p align="center">
+  <a href="#overview">Overview</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#api">API</a> ·
+  <a href="#tech-stack">Tech stack</a> ·
+  <a href="#project-structure">Structure</a> ·
+  <a href="#development">Development</a> ·
+  <a href="#caveats">Caveats</a>
+</p>
 
-```bash
-pnpm add slip-ocr
-```
+---
 
-## ใช้กับภาพ
+## Overview
+
+`slip-ocr` reads the QR on a Thai payment slip first — no model, no network — and uses OCR only for the fields the QR does not carry. The QR printed on a slip is a **Slip Verify mini-QR**: it holds the sending bank and the transaction reference, and nothing about the amount, names or time. Everything else has to come from the printed text.
+
+Every reading carries a per-field confidence, a list of warnings, and one `needsReview` flag, so a caller can branch on trust without inventing thresholds.
 
 ```ts
-import { readSlip, typhoonEngine } from "slip-ocr"
+import { readSlip, typhoonEngine } from 'slip-ocr'
+
+const reading = await readSlip(pngBuffer, {
+  engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
+})
+
+reading.fields?.amount        // { minor: 123450, currency: 'THB' } — satang, integer
+reading.fields?.paidAt?.iso   // '2024-01-02T05:57:00.000Z'
+reading.needsReview           // false
+```
+
+> Reading a slip is not verifying a transaction. The CRC in a slip QR is not a signature — anyone can build a payload that passes. Confirming that money moved requires a bank API.
+
+- Author: Paramad Choocherdrattana (NetParamad)
+- GitHub: <https://github.com/NetParamad/tool-payment-ocr>
+- npm: <https://www.npmjs.com/package/slip-ocr>
+
+## Features
+
+- **QR first, always** — a readable slip-verify QR yields the issuer and reference with 0.99 confidence, with no engine and no network call.
+- **Pluggable engine** — Typhoon OCR is the shipped implementation over an OpenAI-compatible endpoint; any adapter that passes the contract suite works the same.
+- **Hybrid extraction** — a label-driven parser handles the common layout for free; a schema-constrained second call runs only for fields the parse missed or read weakly, and can never overwrite a parsed value.
+- **Cross-check** — when the QR and the printed text disagree on a field, the QR value is kept and `qr-engine-mismatch` names the field.
+- **One review flag** — required fields that are missing, weakly read, or disagreeing always set `needsReview`; a clean slip does not.
+- **Integer money** — amounts are satang, never floats; `paidAt` carries both ISO 8601 UTC and the original Thai display string.
+- **Never throws** — a bad image, an unreadable QR, a dead engine, or a throwing adapter all become warnings plus a flagged reading.
+- **Stable fingerprint** — SHA-256 of `issuer|refNo`, falling back to the image bytes, so the same slip dedupes across re-encodes.
+- **Batch and HTTP** — `readSlips` keeps a bounded number in flight; the same reading is served over `node:http` for non-TypeScript callers.
+- **Corpus harness** — one command reports per-field accuracy per bank on sanitized fixtures, against a replay engine or a real one.
+- **Interop-tested** — QR parsing is delegated to [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay), so both packages agree on TLV, CRC and payment QRs.
+
+## Install
+
+```bash
+npm install slip-ocr
+```
+
+Requires Node.js 20+ (`sharp` is a native dependency).
+
+## Usage
+
+### Read a slip image
+
+```ts
+import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'slip-ocr'
 
 const reading = await readSlip(imageBuffer, {
-  engine: typhoonEngine({ baseUrl: "http://localhost:8000/v1" }),
+  engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
+  fieldExtractor: typhoonFieldExtractor({ baseUrl: 'http://localhost:8000/v1' }),
 })
 
 if (reading.needsReview) {
-  // ส่งให้คนตรวจ พร้อมดู reading.warnings
+  console.log(reading.warnings)
 }
-
-reading.fields?.amount            // { minor: 123450, currency: "THB" }  ← สตางค์ จำนวนเต็ม
-reading.fields?.paidAt?.iso       // "2024-01-02T05:57:00.000Z"
-reading.fields?.paidAt?.display   // "02 ม.ค. 2567 - 12:57"
-reading.fingerprint               // ใช้ dedupe สลิปใบเดียวกัน
 ```
 
-ไม่ใส่ `engine` ก็ได้ — จะอ่านได้เฉพาะ Field ที่มาจาก QR และ `needsReview` เป็น `true` เสมอ
+`fieldExtractor` is optional. Without it, fields the parser cannot find stay missing rather than being guessed by a second model call.
 
-## ใช้กับ QR ที่สแกนมาแล้ว
+Omitting `engine` is valid: the reading then contains only what the QR carries, and `needsReview` is always `true` because the amount and time are absent.
+
+### Read a QR payload scanned elsewhere
 
 ```ts
-import { readSlipQr } from "slip-ocr"
+import { readSlipQr } from 'slip-ocr'
 
-const reading = readSlipQr(payloadFromScanner)
+const reading = readSlipQr(payloadFromScanner) // synchronous
 ```
 
-## ใช้ร่วมกับ tool-promptpay
+### Work with tool-promptpay
 
-`slip-ocr` ใช้ `tool-promptpay` เป็นแหล่งเดียวของ TLV, CRC และการอ่าน payment QR ส่ง payload หรือ object ที่ `parse` คืนมาก็ได้
+`slip-ocr` uses `tool-promptpay` as the single source of TLV, CRC and payment-QR parsing. Pass a payload string or the object its `parse()` returns.
 
 ```ts
-import { generate, parse } from "tool-promptpay"
-import { readSlipQr } from "slip-ocr"
+import { generate, parse } from 'tool-promptpay'
+import { readSlipQr } from 'slip-ocr'
 
-const payload = generate({ billerId: "1234567890123", ref1: "INV001", amount: "1,250.50" })
+const payload = generate({
+  billerId: '1234567890123',
+  ref1: 'INV001',
+  amount: '1,250.50',
+})
 
-readSlipQr(payload).fields?.refNo        // "INV001"
-readSlipQr(payload).fields?.amount       // { minor: 125050, currency: "THB" }
-readSlipQr(parse(payload)).fields?.refNo // "INV001"
+readSlipQr(payload).fields?.refNo        // 'INV001'
+readSlipQr(payload).fields?.amount       // { minor: 125050, currency: 'THB' }
+readSlipQr(parse(payload)).fields?.refNo // 'INV001' — same reading, same fingerprint
 ```
 
-## ผลลัพธ์
+### Read many slips
+
+```ts
+import { readSlips } from 'slip-ocr'
+
+const readings = await readSlips(buffers, { engine, concurrency: 4 })
+// one reading per input, in input order; one bad file costs one slot, not the batch
+```
+
+### Run the HTTP service
+
+```bash
+OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 slip-ocr-serve
+```
+
+| Route | Body | Response |
+| --- | --- | --- |
+| `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
+| `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [SlipReading, ...] }` |
+| `GET /health` | — | `{ "ok": true }` |
+
+A malformed request gets 4xx. A slip that cannot be read gets 200 with a flagged reading. The service never writes an image to disk and never logs image content. Bodies are capped at 10 MiB.
+
+## API
+
+### `readSlip(input, options?): Promise<SlipReading>`
+
+Reads one slip from a `Buffer` or `Uint8Array`. Never rejects for a bad image, a missing QR, or a failed engine.
+
+```ts
+type ReadSlipOptions = {
+  engine?: Engine                 // default: none — QR only
+  fieldExtractor?: FieldExtractor // default: none — no second call
+  confidenceThreshold?: number    // default: 0.7
+}
+```
+
+### `readSlipQr(input, options?): SlipReading`
+
+Reads a QR payload without an image and without an engine. Accepts a string or any object carrying the original payload in `raw` — which is what `tool-promptpay`'s `parse()` returns.
+
+### `readSlips(inputs, options?): Promise<SlipReading[]>`
+
+Batch read. `concurrency` defaults to 4 and is clamped to at least 1. Results stay in input order; a thrown error in one slot becomes an `internal-error` reading instead of rejecting the batch.
+
+### `SlipReading`
 
 ```ts
 type SlipReading = {
   fields: {
     issuer: string | null
     refNo: string | null
-    amount: { minor: number; currency: "THB" } | null
+    amount: { minor: number; currency: 'THB' } | null
     paidAt: { iso: string; display: string } | null
     payer: string | null
     payee: string | null
     channel: string | null
-    fee: { minor: number; currency: "THB" } | null
+    fee: { minor: number; currency: 'THB' } | null
   } | null
   confidence: Partial<Record<keyof SlipFields, number>>
-  warnings: { code: WarningCode; field?: keyof SlipFields; message: string }[]
+  warnings: Array<{ code: WarningCode; field?: keyof SlipFields; message: string }>
   needsReview: boolean
   fingerprint: string | null
-  source: { qr: "read" | "absent" | "unreadable"; engine: string | null }
+  source: { qr: 'read' | 'absent' | 'unreadable'; engine: string | null }
 }
 ```
 
-| Warning | ความหมาย |
-|---|---|
-| `qr-absent` | ภาพไม่มี QR |
-| `qr-unreadable` | มี QR แต่ถอดไม่ได้ |
-| `qr-crc-invalid` | CRC ไม่ตรงกับเนื้อหา |
-| `qr-unrecognized` | QR ไม่ใช่รูปแบบที่รู้จัก |
-| `engine-unavailable` | ต่อ engine ไม่ได้ หรือ engine ตอบผิดรูป |
-| `qr-engine-mismatch` | QR กับข้อความบนสลิปให้ค่าต่างกัน |
-| `low-confidence` | ค่าที่จำเป็นได้มาแต่ความเชื่อมั่นต่ำกว่า threshold |
-| `missing-field` | ไม่พบ Field ที่จำเป็น |
-| `issuer-unknown` | ไม่รู้จักรหัสธนาคาร |
-| `unparsed-date` | อ่านวันที่ไม่ได้ |
-| `invalid-image` | ไฟล์ไม่ใช่ภาพที่อ่านได้ |
-| `internal-error` | ความผิดพลาดที่ไม่คาดคิดระหว่างอ่านหนึ่งสลิปใน batch (สลิปอื่น unaffected) |
+`fields` is `null` only when nothing at all was read.
 
-ความเชื่อมั่นเริ่มต้น: QR `0.99`, parse ข้อความ `0.8`, second-pass `0.6` และ `confidenceThreshold` เริ่มต้น `0.7`
+### Warning kinds
 
-ถ้า CRC ใน QR ไม่ตรง ค่าที่มาจาก QR จะลดเหลือ `0.5` ซึ่งต่ำกว่า threshold เริ่มต้น ทำให้ได้ทั้ง `qr-crc-invalid` และ `low-confidence` และ `needsReview` เป็น `true` เสมอ
+| Code | Meaning |
+| --- | --- |
+| `qr-absent` | The image has no QR. |
+| `qr-unreadable` | A QR is visible but cannot be decoded. |
+| `qr-unrecognized` | The QR is not a slip-verify or PromptPay payload. |
+| `qr-crc-invalid` | The QR's CRC does not match its content. |
+| `engine-unavailable` | The engine or extractor could not be reached or returned a bad response. |
+| `qr-engine-mismatch` | QR and printed text disagree; the QR value is kept. |
+| `low-confidence` | A required field was read below the threshold. |
+| `missing-field` | A required field is absent. |
+| `issuer-unknown` | The sending bank code is not in the table. |
+| `unparsed-date` | The slip shows a date the parser cannot read. |
+| `invalid-image` | The file is not an image that can be decoded. |
+| `internal-error` | An unexpected failure while reading one slip in a batch. |
 
-## อ่านหลายสลิปพร้อมกัน
+### Confidence
 
-```ts
-import { readSlips } from "slip-ocr"
+| Source | Value |
+| --- | --- |
+| QR field | `0.99` |
+| QR field with an invalid CRC | `0.5` |
+| Deterministic parse of engine text | `0.8` |
+| Second-pass extraction | `0.6` |
+| `confidenceThreshold` default | `0.7` |
 
-const readings = await readSlips(buffers, { engine, concurrency: 4 })
-// results เรียงตาม input, ไฟล์เสีย 1 ไฟล์ไม่ทำให้ batch ล้ม
-```
+A missing required field, a required field below the threshold, `qr-crc-invalid`, `qr-unrecognized`, or `qr-engine-mismatch` always sets `needsReview: true`.
 
-## HTTP service
-
-```bash
-OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 slip-ocr-serve
-```
-
-| route | body | ผล |
-|---|---|---|
-| `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
-| `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [...] }` |
-| `GET /health` | — | `{ "ok": true }` |
-
-Request ที่ผิดรูปแบบได้ 4xx ส่วนสลิปที่อ่านไม่ได้ได้ 200 พร้อม reading ที่ติด warning — service ไม่เขียนภาพลงดิสก์และไม่ log เนื้อหาภาพ
-
-## วัดความแม่นยำ
-
-```bash
-pnpm corpus:build   # สร้าง synthetic fixtures 5 ธนาคาร × 3 สภาพ
-pnpm corpus         # รายงาน accuracy ต่อ field ต่อธนาคาร
-SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus   # วัด engine จริง
-```
-
-ค่าเริ่มต้นจะ **replay** ข้อความจาก `text.txt` ของแต่ละ fixture ทำให้วัดได้ว่า pipeline (QR + parse + merge + policy) ทำงานถูก ไม่ใช่วัดตัว model ถ้าอยากวัด model ให้ตั้ง `SLIP_OCR_ENGINE_URL`
-
-## Engine
-
-ค่าเริ่มต้นคือ Typhoon OCR ผ่าน API ที่เข้ากันได้กับ OpenAI — self-host ด้วย vLLM:
-
-```bash
-vllm serve scb10x/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8000
-```
+### `Engine`
 
 ```ts
-import { readSlip, typhoonEngine, typhoonFieldExtractor } from "slip-ocr"
-
-const reading = await readSlip(image, {
-  engine: typhoonEngine({ baseUrl: "http://localhost:8000/v1" }),
-  fieldExtractor: typhoonFieldExtractor({ baseUrl: "http://localhost:8000/v1" }),
-})
+type Engine = {
+  name: string
+  read(input: { bytes: Uint8Array; mimeType: string }): Promise<EngineResult>
+}
 ```
 
-`fieldExtractor` เป็น optional: ใส่เมื่ออยากให้มี call ที่สองช่วยเติม Field ที่ parse ไม่เจอ ถ้าไม่ใส่ Field ที่ขาดจะขาดต่อไป (ไม่มีใครเดาแทนคุณ)
-
-ใช้ engine อื่นได้โดย implement interface เดียว:
+`EngineResult` is `{ text: string }` or `{ error: { kind: 'unavailable' | 'bad-response'; message: string } }`. An adapter may also throw — the reading turns that into `engine-unavailable`.
 
 ```ts
-import type { Engine } from "slip-ocr"
+import type { Engine } from 'slip-ocr'
 
 const myEngine: Engine = {
-  name: "my-ocr",
+  name: 'my-ocr',
   async read({ bytes, mimeType }) {
-    return { text: "..." } // หรือ { error: { kind: "unavailable", message: "..." } }
+    return { text: '...' }
   },
 }
 ```
 
-ทุก adapter ต้องผ่าน contract suite ใน `test/contract/engine-contract.ts`
+Every adapter must pass `test/contract/engine-contract.ts`.
 
-## เอกสาร
+### `typhoonEngine(options?)` / `createOpenAiCompatibleEngine(options?)`
 
-- `GLOSSARY.md` — คำศัพท์ของ domain นี้
-- `docs/adr/` — ข้อตัดสินใจที่เปลี่ยนยาก
-- `docs/specs/` — spec ของ package
-- `docs/research/slip-ocr-landscape.md` — ข้อเท็จจริงพร้อมแหล่งอ้างอิง
+| Option | Default |
+| --- | --- |
+| `baseUrl` | `http://localhost:8000/v1` |
+| `model` | `typhoon-ocr` |
+| `timeoutMs` | `60000` |
+| `apiKey` | none |
+| `name` | the model name |
+| `prompt` | transcription prompt |
+| `fetch` | global `fetch` |
+
+Self-host it with vLLM:
+
+```bash
+vllm serve typhoon-ai/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8000
+```
+
+`typhoon-ai/typhoon-ocr2-2b` works the same way on vLLM 0.30 or newer.
+
+### `typhoonFieldExtractor(options?)` / `createOpenAiFieldExtractor(options?)`
+
+Same options as the engine. Runs the schema-constrained second call that fills fields the parse missed.
+
+### HTTP exports
+
+`createSlipServer(options)` returns a `node:http` `Server`. `createSlipHandler(options)` returns the request handler if you embed it in your own server.
+
+```ts
+type SlipServerOptions = {
+  engine?: Engine
+  fieldExtractor?: FieldExtractor
+  confidenceThreshold?: number
+  concurrency?: number
+  maxBodyBytes?: number // default: 10 MiB
+}
+```
+
+### Error contract
+
+| Call | Contract |
+| --- | --- |
+| `readSlip` / `readSlips` | Never reject for an image, QR, engine or extractor problem. They resolve to a warned reading. |
+| `readSlipQr` | Never throws for a payload that is not a QR; it returns `qr-unrecognized` with no fields and no fingerprint. |
+| `typhoonEngine` / `typhoonFieldExtractor` | Never throw on a network or response problem; they return an error result which becomes `engine-unavailable`. |
+
+Do not branch on warning message text — branch on `code` and `field`.
+
+### Low-level exports
+
+| Export | Purpose |
+| --- | --- |
+| `generatePromptPayQr` | Re-export of `tool-promptpay`'s `generate` |
+| `parsePromptPayQr` | Re-export of `tool-promptpay`'s `parse` |
+| `validatePromptPayQr` | Re-export of `tool-promptpay`'s `validate` |
+| `isEngineFailure(result)` | Narrow an `EngineResult` to its error branch |
+
+Everything else — the text parser, QR envelope parser, CRC and TLV wrappers, Thai normalisers and the bank table — is internal, so the public surface stays small.
+
+## Tech stack
+
+| Area | Choice |
+| --- | --- |
+| Language | TypeScript (strict, `NodeNext`, `exactOptionalPropertyTypes`) |
+| Runtime deps | [`sharp`](https://sharp.pixelplumbing.com), [`jsqr`](https://www.npmjs.com/package/jsqr), [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay) |
+| Build | `tsc` — ESM with `.d.ts` |
+| Tests | [Vitest](https://vitest.dev) |
+| OCR | [Typhoon OCR](https://opentyphoon.ai) over an OpenAI-compatible endpoint |
+| Standard | Thai Slip Verify mini-QR + EMVCo PromptPay QR |
+| Runtime | Node.js 20+ |
+
+## Project structure
+
+```
+src/
+  index.ts                  public exports
+  read-slip.ts              orchestration: QR → engine → merge → policy
+  batch.ts                  bounded-concurrency batch read
+  http.ts                   node:http service
+  serve.ts                  slip-ocr-serve bin
+  types.ts                  SlipReading, SlipFields, WarningCode
+  fingerprint.ts            sha256 identity for dedupe
+  banks.ts                  BOT bank codes and printed bank names
+  qr/
+    scan.ts                 jsQR decoding with absent/unreadable distinction
+    slip-verify.ts          slip-verify envelope (outside EMVCo)
+    tlv.ts                  TLV via tool-promptpay
+    crc.ts                  CRC-16/CCITT-FALSE via tool-promptpay
+  extract/
+    parse-text.ts           label-driven parse of engine markdown
+    llm.ts                  schema-constrained second call
+    raw.ts                  normalise raw values into fields
+  normalize/                money (satang), Thai dates, Thai digits
+  image/                    mime sniffing, pixel decoding
+  engine/                   Engine seam, OpenAI-compatible adapter
+test/
+  read-slip.test.ts         QR-only paths
+  engine.test.ts            adapter + contract suite
+  extract.test.ts           parse, skip, fill, failure
+  merge.test.ts             QR/engine agreement and conflict
+  policy.test.ts            confidence and needsReview
+  promptpay.test.ts         interop with tool-promptpay
+  batch.test.ts             order and bounded concurrency
+  http.test.ts              real server on an ephemeral port
+  corpus.test.ts            fixture corpus
+  review-fixes.test.ts      regressions found in review
+  contract/                 suite every engine adapter must pass
+scripts/
+  build-corpus.mjs          generate synthetic fixtures
+  corpus.mjs                per-field accuracy report
+corpus/                     5 banks × 3 conditions, sanitized
+docs/
+  adr/                      decisions that are costly to change
+  specs/                    package spec
+  research/                 cited landscape research
+```
 
 ## Development
 
+Requirements: **Node.js >= 20** and **pnpm**.
+
 ```bash
-pnpm test     # vitest
-pnpm build    # tsc
-pnpm check    # typecheck + test
+git clone https://github.com/NetParamad/tool-payment-ocr.git
+cd tool-payment-ocr
+pnpm install
+pnpm check
 ```
+
+### Scripts
+
+| Command | Description |
+| --- | --- |
+| `pnpm test` | Run the Vitest suite |
+| `pnpm check` | Typecheck (`tsc --noEmit`) then test |
+| `pnpm build` | Build `dist/` |
+| `pnpm serve` | Run the HTTP service from `dist/` |
+| `pnpm corpus:build` | Regenerate the synthetic fixture corpus |
+| `pnpm corpus` | Report accuracy per field per bank |
+| `pnpm corpus --strict` | Also fail when any field mismatches |
+
+Point the corpus at a real engine to measure the model rather than the pipeline:
+
+```bash
+SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus
+```
+
+## Caveats
+
+- A slip QR carries only the sending bank and the transaction reference. It cannot tell you the amount or the time — that must come from the text or a bank API.
+- A valid CRC is not proof of payment. Build a payload that passes CRC is trivial; a real check needs the bank.
+- Reading is not verification. Treat `needsReview: true` as "a human should look", not as fraud detection. Full forgery detection is out of scope.
+- Slip images contain personal data. The library sends an image only to the engine you pass, and the service does not log image content — but self-host Typhoon for production, because the hosted API keeps usage data to improve the model.
+- `typhoon-ocr1.5-2b` needs roughly 4.8 GB VRAM. The 3B variant needs about 8.4 GB, and the 7B variant 24 GB or more.
+- A wrong amount is worse than a missing one: the parser never guesses an amount from an unlabelled number.
+- The bundled corpus is synthetic. Drop sanitized real slips into the same layout; the harness rejects any long number that is not the reference.
+- The shipped package is ESM only.
+
+## License
+
+MIT (see [LICENSE](LICENSE)).

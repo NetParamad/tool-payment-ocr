@@ -52,6 +52,8 @@ reading.needsReview           // false
 
 - **QR first, always** — a readable slip-verify QR yields the issuer and reference with 0.99 confidence, with no engine and no network call.
 - **Pluggable engine** — Typhoon OCR is the shipped implementation over an OpenAI-compatible endpoint; any adapter that passes the contract suite works the same.
+- **AI model presets** — OpenAI, Anthropic, Gemini, OpenRouter and local Ollama, vLLM, LM Studio and llama.cpp, all through one adapter, with retry and a `/models` health probe.
+- **AI cross-check** — opt in and the extractor reads every field; the parser stays authoritative and a disagreement becomes `parser-extractor-mismatch`.
 - **Hybrid extraction** — a label-driven parser handles the common layout for free; a schema-constrained second call runs only for fields the parse missed or read weakly, and can never overwrite a parsed value.
 - **Cross-check** — when the QR and the printed text disagree on a field, the QR value is kept and `qr-engine-mismatch` names the field.
 - **One review flag** — required fields that are missing, weakly read, or disagreeing always set `needsReview`; a clean slip does not.
@@ -59,6 +61,8 @@ reading.needsReview           // false
 - **Never throws** — a bad image, an unreadable QR, a dead engine, or a throwing adapter all become warnings plus a flagged reading.
 - **Stable fingerprint** — SHA-256 of `issuer|refNo`, falling back to the image bytes, so the same slip dedupes across re-encodes.
 - **Batch and HTTP** — `readSlips` keeps a bounded number in flight; the same reading is served over `node:http` for non-TypeScript callers.
+- **CLI** — `tool-payment-ocr read slip.png --provider ollama --json`, with the same flags and `OCR_*` environment variables as the service.
+- **Optional cache and PDF** — cache readings by fingerprint, and read a multi-page PDF by supplying a page renderer.
 - **Corpus harness** — one command reports per-field accuracy per bank on sanitized fixtures, against a replay engine or a real one.
 - **Interop-tested** — QR parsing is delegated to [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay), so both packages agree on TLV, CRC and payment QRs.
 
@@ -127,17 +131,72 @@ const readings = await readSlips(buffers, { engine, concurrency: 4 })
 // one reading per input, in input order; one bad file costs one slot, not the batch
 ```
 
+### Use an AI model provider
+
+The engine seam accepts any OpenAI-compatible vision endpoint. Presets cover hosted and local servers:
+
+| Provider | Base URL | Default model |
+| --- | --- | --- |
+| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| `anthropic` | `https://api.anthropic.com/v1` | `claude-3-5-sonnet-latest` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
+| `ollama` | `http://localhost:11434/v1` | `llama3.2-vision` |
+| `vllm` | `http://localhost:8000/v1` | `typhoon-ocr` |
+| `lmstudio` | `http://localhost:1234/v1` | `local-model` |
+| `llamacpp` | `http://localhost:8080/v1` | `local-model` |
+
+Anthropic and Gemini go through their OpenAI-compatible layers and are marked **experimental**; verify vision support with your model before relying on them.
+
+```ts
+import {
+  createEngineForConfig,
+  createOpenAiFieldExtractor,
+  resolveEngineOptions,
+  readSlip,
+} from 'tool-payment-ocr'
+
+const config = { provider: 'ollama' } as const
+
+const reading = await readSlip(imageBuffer, {
+  engine: createEngineForConfig(config),
+  fieldExtractor: createOpenAiFieldExtractor(resolveEngineOptions(config)),
+  aiFields: true,
+})
+```
+
+`aiFields` asks the model for every field, not only the ones the parser missed. The parser stays authoritative: a disagreement adds `parser-extractor-mismatch` and sets `needsReview`, while the parsed value is kept.
+
+### Command line
+
+```bash
+npx tool-payment-ocr read slip.png --json
+npx tool-payment-ocr read slip.png --provider openai --model gpt-4o-mini
+npx tool-payment-ocr read slip.png --provider ollama --ai-fields
+npx tool-payment-ocr read slip.png --engine http://localhost:8080/v1 --timeout 15000
+```
+
+Flags: `--json`, `--provider`, `--engine`, `--model`, `--api-key`, `--timeout`, `--ai-fields` / `--no-ai-fields`.
+
+Environment fallbacks: `OCR_PROVIDER`, `OCR_BASE_URL`, `OCR_MODEL`, `OCR_API_KEY`, `OCR_TIMEOUT_MS`, `OCR_AI_FIELDS`. A provider also reads its own key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`). Flags win over environment.
+
 ### Run the HTTP service
 
 ```bash
+OCR_PROVIDER=ollama PORT=8787 tool-payment-ocr-serve
+# or point at any OpenAI-compatible server
 OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
+# optionally require a bearer token
+OCR_AUTH_TOKEN=secret PORT=8787 tool-payment-ocr-serve
 ```
 
 | Route | Body | Response |
 | --- | --- | --- |
 | `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
 | `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [SlipReading, ...] }` |
-| `GET /health` | — | `{ "ok": true }` |
+| `GET /health` | — | `{ "ok": true }` or `{ "ok": true, "engine": { "ok": true, "model": "..." } }` |
+
+When `OCR_AUTH_TOKEN` is set, the read routes require `Authorization: Bearer <token>`; `/health` and preflight stay open. CORS and `x-request-id` are enabled by default.
 
 A malformed request gets 4xx. A slip that cannot be read gets 200 with a flagged reading. The service never writes an image to disk and never logs image content. Bodies are capped at 10 MiB.
 
@@ -151,7 +210,13 @@ Reads one slip from a `Buffer` or `Uint8Array`. Never rejects for a bad image, a
 type ReadSlipOptions = {
   engine?: Engine                 // default: none — QR only
   fieldExtractor?: FieldExtractor // default: none — no second call
-  confidenceThreshold?: number    // default: 0.7
+  confidenceThreshold?: number | Partial<Record<keyof SlipFields, number>> // default: 0.7
+  aiFields?: boolean              // default: false — extractor reads every field; parser wins
+  standaloneDate?: boolean        // default: false — read an unlabelled date line
+  bankLayouts?: boolean           // default: false — infer payer/payee from a bank layout
+  includeTranscript?: boolean     // default: false — raw transcription is PII
+  includeTimings?: boolean        // default: false — per-stage milliseconds
+  cache?: boolean | SlipCache     // default: false — cache by fingerprint
 }
 ```
 

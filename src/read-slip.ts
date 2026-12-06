@@ -1,16 +1,20 @@
 import { isEngineFailure, type Engine } from "./engine/types.js"
 import { normalizeRawFields, type RawSlipFields } from "./extract/raw.js"
-import { parseSlipText } from "./extract/parse-text.js"
-import type { FieldExtractor } from "./extract/llm.js"
+import { findStandaloneDate, parseSlipText } from "./extract/parse-text.js"
+import { validateExtractedFields, type FieldExtractor } from "./extract/llm.js"
 import { fingerprintFor } from "./fingerprint.js"
-import { sniffMime } from "./image/mime.js"
+import { prepareForEngine } from "./image/preprocess.js"
 import { toPixels } from "./image/pixels.js"
+import { applyBankLayout } from "./layouts/index.js"
+import { parseThaiDateTime } from "./normalize/date.js"
 import { decodeQrWithStatus } from "./qr/scan.js"
 import { parseSlipQr, type QrFields } from "./qr/slip-verify.js"
 import type {
+  ConfidenceThreshold,
   ImageInput,
   QrPayloadInput,
   ReadSlipOptions,
+  SlipCache,
   SlipFields,
   SlipReading,
   Warning,
@@ -20,10 +24,72 @@ import type {
 const QR_CONFIDENCE = 0.99
 const QR_CONFIDENCE_SUSPECT_CRC = 0.5
 const PARSED_CONFIDENCE = 0.8
+const STANDALONE_CONFIDENCE = 0.7
+const HEURISTIC_CONFIDENCE = 0.6
 const EXTRACTED_CONFIDENCE = 0.6
 const REQUIRED_FIELDS: (keyof SlipFields)[] = ["refNo", "amount", "paidAt"]
 const DEFAULT_CONFIDENCE_THRESHOLD = 0.7
 const MISMATCH_TOLERANCE_MS = 60_000
+const DEFAULT_CACHE_LIMIT = 500
+
+/** Warning codes that, on their own, mean a reading should be reviewed. */
+const REVIEW_WARNING_CODES = new Set<WarningCode>([
+  "qr-crc-invalid",
+  "qr-engine-mismatch",
+  "qr-unrecognized",
+  "extraction-rejected",
+  "parser-extractor-mismatch",
+])
+
+const memoryCache = new Map<string, SlipReading>()
+
+function thresholdFor(field: keyof SlipFields, threshold: ConfidenceThreshold): number {
+  if (typeof threshold === "number") return threshold
+  return threshold[field] ?? DEFAULT_CONFIDENCE_THRESHOLD
+}
+
+function resolveCache(cache: boolean | SlipCache | undefined): SlipCache | null {
+  if (!cache) return null
+  if (cache !== true) return cache
+
+  return {
+    get: (key) => memoryCache.get(key),
+    set: (key, reading) => {
+      if (memoryCache.size >= DEFAULT_CACHE_LIMIT) {
+        const oldest = memoryCache.keys().next().value
+        if (oldest !== undefined) memoryCache.delete(oldest)
+      }
+      memoryCache.set(key, reading)
+    },
+  }
+}
+
+function cacheKey(base: string, options: ReadSlipOptions): string {
+  const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
+  return [
+    base,
+    `engine=${options.engine?.cacheKey ?? options.engine?.name ?? ""}`,
+    `extractor=${options.fieldExtractor?.cacheKey ?? options.fieldExtractor?.name ?? ""}`,
+    `standalone=${options.standaloneDate ? 1 : 0}`,
+    `layouts=${options.bankLayouts ? 1 : 0}`,
+    `ai=${options.aiFields ? 1 : 0}`,
+    `transcript=${options.includeTranscript ? 1 : 0}`,
+    `threshold=${JSON.stringify(threshold)}`,
+  ].join("|")
+}
+
+type CacheTarget = { store: SlipCache; key: string }
+
+function cacheTargetFor(
+  base: string | null,
+  options: ReadSlipOptions,
+): CacheTarget | null {
+  // Cached timings would describe the first run, not the cache hit.
+  if (options.includeTimings) return null
+  const store = resolveCache(options.cache)
+  if (!store || base === null) return null
+  return { store, key: cacheKey(base, options) }
+}
 
 type ReadingParts = {
   fields: SlipFields
@@ -81,13 +147,17 @@ function isBlank(fields: SlipFields): boolean {
 function lowConfidenceWarnings(
   fields: SlipFields,
   confidence: SlipReading["confidence"],
-  threshold: number,
+  threshold: ConfidenceThreshold,
 ): Warning[] {
   return REQUIRED_FIELDS.filter((field) => {
     if (fields[field] === null) return false
-    return (confidence[field] ?? 0) < threshold
+    return (confidence[field] ?? 0) < thresholdFor(field, threshold)
   }).map((field) =>
-    warning("low-confidence", `ค่า ${field} มีความเชื่อมั่นต่ำกว่า ${threshold}`, field),
+    warning(
+      "low-confidence",
+      `ค่า ${field} มีความเชื่อมั่นต่ำกว่า ${thresholdFor(field, threshold)}`,
+      field,
+    ),
   )
 }
 
@@ -95,7 +165,10 @@ function lowConfidenceWarnings(
  * The one place that decides whether a reading is trustworthy. Every path ends
  * here, so a caller never sees two slightly different notions of review.
  */
-function applyPolicy(parts: ReadingParts, threshold: number): ReadingParts & { needsReview: boolean } {
+function applyPolicy(
+  parts: ReadingParts,
+  threshold: ConfidenceThreshold,
+): ReadingParts & { needsReview: boolean } {
   const missing = missingFieldWarnings(parts.fields)
   const weak = lowConfidenceWarnings(parts.fields, parts.confidence, threshold)
   const warnings = [...parts.warnings, ...missing, ...weak]
@@ -103,12 +176,7 @@ function applyPolicy(parts: ReadingParts, threshold: number): ReadingParts & { n
   const needsReview =
     missing.length > 0 ||
     weak.length > 0 ||
-    warnings.some(
-      (item) =>
-        item.code === "qr-crc-invalid" ||
-        item.code === "qr-engine-mismatch" ||
-        item.code === "qr-unrecognized",
-    )
+    warnings.some((item) => REVIEW_WARNING_CODES.has(item.code))
 
   return { ...parts, warnings, needsReview }
 }
@@ -181,7 +249,12 @@ function pick(raw: RawSlipFields, keys: (keyof RawSlipFields)[]): RawSlipFields 
   return out
 }
 
-type EngineRead = ReadingParts & { engine: string | null }
+type EngineRead = ReadingParts & {
+  engine: string | null
+  transcript: string | null
+  engineMs: number | null
+  extractorMs: number | null
+}
 
 /**
  * Reads one slip through the engine: transcribe, parse the transcription,
@@ -191,22 +264,38 @@ type EngineRead = ReadingParts & { engine: string | null }
  */
 async function readWithEngine(
   engine: Engine,
-  extractor: FieldExtractor | undefined,
+  options: ReadSlipOptions,
   bytes: Buffer,
-  threshold: number,
 ): Promise<EngineRead> {
+  const extractor = options.fieldExtractor
+  const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
+  const prepared = await prepareForEngine(bytes)
+
   let result
+  const engineStart = performance.now()
   try {
-    result = await engine.read({ bytes, mimeType: sniffMime(bytes) })
+    result = await engine.read({ bytes: prepared.bytes, mimeType: prepared.mimeType })
   } catch (error) {
-    return { fields: emptyFields(), confidence: {}, engine: null, warnings: [unavailable(error)] }
+    return {
+      fields: emptyFields(),
+      confidence: {},
+      engine: null,
+      transcript: null,
+      engineMs: performance.now() - engineStart,
+      extractorMs: null,
+      warnings: [unavailable(error)],
+    }
   }
+  const engineMs = performance.now() - engineStart
 
   if (isEngineFailure(result)) {
     return {
       fields: emptyFields(),
       confidence: {},
       engine: null,
+      transcript: null,
+      engineMs,
+      extractorMs: null,
       warnings: [warning("engine-unavailable", `เชื่อมต่อ engine ไม่ได้: ${result.error.message}`)],
     }
   }
@@ -215,6 +304,11 @@ async function readWithEngine(
   const parsed = parseSlipText(result.text)
   const parsedKeys = (Object.keys(parsed) as (keyof RawSlipFields)[]).filter((key) => parsed[key])
   const parsedFields = normalizeRawFields(pick(parsed, parsedKeys))
+  const confidence: SlipReading["confidence"] = {}
+
+  for (const key of parsedKeys) {
+    if (parsedFields[key] != null) confidence[key] = PARSED_CONFIDENCE
+  }
 
   // A date the slip shows but the parser cannot read is not the same problem as
   // a date the slip never had, and only one of them is worth a second call.
@@ -222,20 +316,62 @@ async function readWithEngine(
     warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
   }
 
-  const emptyFieldsList = (Object.keys(emptyFields()) as (keyof SlipFields)[]).filter(
-    (field) => parsedFields[field] == null,
-  )
+  if (options.standaloneDate && !parsed.paidAt && parsedFields.paidAt == null) {
+    const line = findStandaloneDate(result.text)
+    if (line) {
+      const date = parseThaiDateTime(line)
+      if (date) {
+        parsedFields.paidAt = date
+        confidence.paidAt = STANDALONE_CONFIDENCE
+      } else {
+        warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
+      }
+    }
+  }
+
+  if (options.bankLayouts) {
+    const layout = applyBankLayout(result.text, parsedFields.issuer ?? null)
+    if (parsedFields.payer == null && typeof layout.payer === "string" && layout.payer) {
+      parsedFields.payer = layout.payer
+      confidence.payer = HEURISTIC_CONFIDENCE
+    }
+    if (parsedFields.payee == null && typeof layout.payee === "string" && layout.payee) {
+      parsedFields.payee = layout.payee
+      confidence.payee = HEURISTIC_CONFIDENCE
+    }
+  }
+
+  const allFieldKeys = Object.keys(emptyFields()) as (keyof SlipFields)[]
+  const emptyFieldsList = allFieldKeys.filter((field) => parsedFields[field] == null)
   const missingRequired = REQUIRED_FIELDS.filter((field) => parsedFields[field] == null)
   const weakRequired = REQUIRED_FIELDS.filter(
-    (field) => parsedFields[field] != null && PARSED_CONFIDENCE < threshold,
+    (field) => parsedFields[field] != null && (confidence[field] ?? 0) < thresholdFor(field, threshold),
   )
+  const wantsExtractor = options.aiFields === true || missingRequired.length > 0 || weakRequired.length > 0
 
   let extractedFields: Partial<SlipFields> = {}
-  if (extractor && emptyFieldsList.length > 0 && (missingRequired.length > 0 || weakRequired.length > 0)) {
+  let extractorMs: number | null = null
+  if (extractor && wantsExtractor) {
+    const extractorStart = performance.now()
     try {
-      const extraction = await extractor.extract({ text: result.text, missing: emptyFieldsList })
+      const requested = options.aiFields ? allFieldKeys : emptyFieldsList
+      const extraction = await extractor.extract({
+        text: result.text,
+        missing: requested,
+        ...(options.aiFields ? { allFields: true } : {}),
+      })
       if ("fields" in extraction) {
-        extractedFields = normalizeRawFields(extraction.fields)
+        const validated = validateExtractedFields(extraction.fields, result.text)
+        extractedFields = validated.fields
+        for (const field of validated.rejected) {
+          warnings.push(
+            warning(
+              "extraction-rejected",
+              `ทิ้งค่า ${field} ที่ extractor คืนมาเพราะไม่ผ่านการตรวจสอบ`,
+              field,
+            ),
+          )
+        }
       } else {
         warnings.push(
           warning("engine-unavailable", `field extractor ล้มเหลว: ${extraction.error.message}`),
@@ -243,15 +379,32 @@ async function readWithEngine(
       }
     } catch (error) {
       warnings.push(unavailable(error))
+    } finally {
+      extractorMs = performance.now() - extractorStart
+    }
+  }
+
+  // In AI-first mode the extractor is a second opinion on every field. The
+  // parser stays authoritative; a disagreement is surfaced, never averaged.
+  if (options.aiFields) {
+    for (const key of Object.keys(extractedFields) as (keyof SlipFields)[]) {
+      const extractorValue = extractedFields[key]
+      const parserValue = parsedFields[key]
+      if (extractorValue == null || parserValue == null) continue
+      if (!valuesAgree(key, parserValue, extractorValue)) {
+        warnings.push(
+          warning(
+            "parser-extractor-mismatch",
+            `parser กับ extractor ให้ค่า ${key} ไม่ตรงกัน`,
+            key,
+          ),
+        )
+      }
     }
   }
 
   const fields: SlipFields = { ...emptyFields(), ...parsedFields }
-  const confidence: SlipReading["confidence"] = {}
 
-  for (const key of parsedKeys) {
-    if (fields[key] !== null && fields[key] !== undefined) confidence[key] = PARSED_CONFIDENCE
-  }
   for (const key of Object.keys(extractedFields) as (keyof SlipFields)[]) {
     const value = extractedFields[key]
     if (value !== undefined && value !== null && fields[key] === null) {
@@ -260,7 +413,15 @@ async function readWithEngine(
     }
   }
 
-  return { fields, confidence, engine: engine.name, warnings }
+  return {
+    fields,
+    confidence,
+    engine: engine.name,
+    transcript: result.text,
+    engineMs,
+    extractorMs,
+    warnings,
+  }
 }
 
 function unavailable(error: unknown): Warning {
@@ -326,6 +487,7 @@ export async function readSlip(
   input: ImageInput,
   options: ReadSlipOptions = {},
 ): Promise<SlipReading> {
+  const totalStart = performance.now()
   const bytes = Buffer.from(input)
   const engine = options.engine
   const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
@@ -334,7 +496,7 @@ export async function readSlip(
   try {
     pixels = await toPixels(bytes)
   } catch {
-    return {
+    const failed: SlipReading = {
       fields: null,
       confidence: {},
       warnings: [warning("invalid-image", "อ่านไฟล์ภาพไม่ได้")],
@@ -342,9 +504,20 @@ export async function readSlip(
       fingerprint: null,
       source: { qr: "unreadable", engine: null },
     }
+    if (options.includeTimings) {
+      failed.timings = {
+        qrMs: 0,
+        engineMs: null,
+        extractorMs: null,
+        totalMs: performance.now() - totalStart,
+      }
+    }
+    return failed
   }
 
+  const qrStart = performance.now()
   const scanned = await decodeQrWithStatus(pixels)
+  const qrMs = performance.now() - qrStart
   const hasQr = scanned.status === "read" && scanned.payload !== null
 
   let qrFingerprint: string | null = null
@@ -363,9 +536,22 @@ export async function readSlip(
   }
 
   let engineName: string | null = null
+  let transcript: string | null = null
+  let engineMs: number | null = null
+  let extractorMs: number | null = null
+  const fingerprintBase = qrFingerprint ?? fingerprintFor(null, bytes)
+  const cacheTarget = cacheTargetFor(fingerprintBase, options)
+  if (cacheTarget) {
+    const cached = cacheTarget.store.get(cacheTarget.key)
+    if (cached) return structuredClone(cached)
+  }
+
   if (engine) {
-    const engineRead = await readWithEngine(engine, options.fieldExtractor, bytes, threshold)
+    const engineRead = await readWithEngine(engine, options, bytes)
     engineName = engineRead.engine
+    transcript = engineRead.transcript
+    engineMs = engineRead.engineMs
+    extractorMs = engineRead.extractorMs
     if (hasQr) {
       parts.warnings.push(...engineRead.warnings)
       mergeEngineIntoQr(parts, engineRead)
@@ -382,12 +568,26 @@ export async function readSlip(
 
   const result = applyPolicy(parts, threshold)
 
-  return {
+  const reading: SlipReading = {
     fields: isBlank(result.fields) ? null : result.fields,
     confidence: result.confidence,
     warnings: result.warnings,
     needsReview: result.needsReview,
-    fingerprint: qrFingerprint ?? fingerprintFor(null, bytes),
+    fingerprint: fingerprintBase,
     source: { qr: scanned.status, engine: engineName },
   }
+
+  if (options.includeTranscript && transcript !== null) reading.transcript = transcript
+  if (options.includeTimings) {
+    reading.timings = {
+      qrMs,
+      engineMs,
+      extractorMs,
+      totalMs: performance.now() - totalStart,
+    }
+  }
+
+  if (cacheTarget) cacheTarget.store.set(cacheTarget.key, structuredClone(reading))
+
+  return reading
 }

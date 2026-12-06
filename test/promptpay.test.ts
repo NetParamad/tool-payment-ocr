@@ -1,9 +1,12 @@
+import QRCode from "qrcode"
 import { describe, expect, it } from "vitest"
 import {
   generatePromptPayQr,
   parsePromptPayQr,
+  readSlip,
   readSlipQr,
 } from "../src/index.js"
+import { verifyCrc, withCrc } from "tool-promptpay"
 import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
 
 describe("reads a QR payload produced by tool-promptpay", () => {
@@ -45,6 +48,33 @@ describe("reads a QR payload produced by tool-promptpay", () => {
     const payload = generatePromptPayQr({ billerId: "1234567890123", ref1: "INV003" })
 
     expect(readSlipQr(payload).fingerprint).toBe(readSlipQr(parsePromptPayQr(payload)).fingerprint)
+  })
+
+  it("reads a payment QR rendered into an image by the other package", async () => {
+    const payload = generatePromptPayQr({ id: "0812345678", amount: 250, merchantName: "ACME" })
+    const image = await QRCode.toBuffer(payload, { type: "png", width: 400, margin: 4 })
+
+    const reading = await readSlip(image)
+
+    expect(reading.source).toEqual({ qr: "read", engine: null })
+    expect(reading.fields?.amount).toEqual({ minor: 25000, currency: "THB" })
+    expect(reading.fields?.payee).toBe("ACME")
+    expect(reading.warnings.map((warning) => warning.code)).not.toContain("qr-crc-invalid")
+  })
+})
+
+describe("does not report a structural problem as a bad CRC", () => {
+  it("leaves crcValid alone when the CRC itself is correct", () => {
+    const body = generatePromptPayQr({ id: "0812345678", amount: 100 }).slice(0, -8)
+    const duplicated = withCrc(`${body}5802TH`)
+
+    expect(parsePromptPayQr(duplicated).errors).toContain("tag 58: พบ tag ซ้ำ")
+    expect(verifyCrc(duplicated)).toBe(true)
+
+    const reading = readSlipQr(duplicated)
+
+    expect(reading.warnings.map((warning) => warning.code)).not.toContain("qr-crc-invalid")
+    expect(reading.confidence.amount).toBeGreaterThan(0.9)
   })
 })
 

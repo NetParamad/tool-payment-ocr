@@ -21,7 +21,9 @@ export function normalizeRawFields(raw: RawSlipFields): Partial<SlipFields> {
   const out: Partial<SlipFields> = {}
 
   if (raw.issuer) {
-    const issuer = issuerFromText(raw.issuer) ?? raw.issuer.trim()
+    // An issuer is only accepted when it maps to a known bank. A model that
+    // invents a bank string must not have it passed through untouched.
+    const issuer = issuerFromText(raw.issuer)
     if (issuer) out.issuer = issuer
   }
   if (raw.refNo) out.refNo = raw.refNo.trim() || null

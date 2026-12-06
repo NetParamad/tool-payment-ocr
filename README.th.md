@@ -52,6 +52,8 @@ reading.needsReview           // false
 
 - **QR ก่อนเสมอ** — QR ที่อ่านได้ให้ Issuer และ Ref No ที่ความเชื่อมั่น 0.99 โดยไม่ต้องมี Engine และไม่แตะเครือข่าย
 - **เปลี่ยน Engine ได้** — Typhoon OCR คือ implementation ที่ ship มาผ่าน endpoint แบบ OpenAI-compatible adapter ใดก็ได้ที่ผ่าน contract suite ทำงานเหมือนกัน
+- **AI model preset** — OpenAI, Anthropic, Gemini, OpenRouter และ local อย่าง Ollama, vLLM, LM Studio, llama.cpp ผ่าน adapter เดียว พร้อม retry และ health probe `/models`
+- **AI ตรวจไขว้** — เปิด opt-in ให้ extractor อ่านทุก Field โดย parser ยังชนะ และความขัดกันกลายเป็น `parser-extractor-mismatch`
 - **สกัดแบบผสม** — parser ที่ดู label จัดการ layout ปกติได้ฟรีก่อน ส่วน call ที่สองแบบ JSON schema วิ่งเฉพาะ Field ที่ parse ไม่เจอหรืออ่านได้ไม่มั่นใจ และห้ามทับค่าที่ parse ได้
 - **ตรวจไขว้** — ถ้า QR กับข้อความบนสลิปให้ค่าต่างกัน QR ชนะและได้ warning `qr-engine-mismatch` พร้อมชื่อ Field
 - **ธงเดียว** — Field ที่จำเป็นหาย อ่านได้ไม่มั่นใจ หรือขัดกัน ทำให้ `needsReview` เป็น true เสมอ สลิปที่สะอาดไม่เป็น
@@ -59,6 +61,8 @@ reading.needsReview           // false
 - **ไม่ throw** — ภาพเสีย QR อ่านไม่ได้ Engine ล่ม หรือ adapter ที่โยน error กลายเป็น warning กับ Reading ที่ติดธงทั้งหมด
 - **Fingerprint คงที่** — SHA-256 ของ `issuer|refNo` ถ้าไม่มี QR ใช้ bytes ของภาพ สลิปใบเดียวกันจึง dedupe ได้แม้ encode ใหม่
 - **Batch และ HTTP** — `readSlips` จำกัดจำนวนที่อ่านพร้อมกัน และ Reading เดียวกันเสิร์ฟผ่าน `node:http` สำหรับระบบที่ไม่ใช่ TypeScript
+- **CLI** — `tool-payment-ocr read slip.png --provider ollama --json` ใช้ flag และ env `OCR_*` ชุดเดียวกับ service
+- **Cache และ PDF (opt-in)** — cache Reading ตาม fingerprint และอ่าน PDF หลายหน้าได้โดยส่ง page renderer เข้ามา
 - **Harness วัดความแม่นยำ** — คำสั่งเดียวรายงาน accuracy ต่อ Field ต่อธนาคาร บน fixture ที่ sanitize แล้ว ใช้ engine แบบ replay หรือ engine จริงก็ได้
 - **ทดสอบ interop** — การอ่าน QR ใช้ [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay) เป็นแหล่งเดียว ทั้งสอง package จึงตีความ TLV, CRC และ payment QR ตรงกัน
 
@@ -127,17 +131,72 @@ const readings = await readSlips(buffers, { engine, concurrency: 4 })
 // หนึ่ง Reading ต่อหนึ่ง input เรียงตาม input ไฟล์เสีย 1 ไฟล์เสีย 1 slot ไม่ล้มทั้ง batch
 ```
 
+### ใช้ AI model provider
+
+Engine seam รับ endpoint แบบ OpenAI-compatible ทุกตัว และมี preset สำหรับ hosted กับ local:
+
+| Provider | Base URL | Model เริ่มต้น |
+| --- | --- | --- |
+| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| `anthropic` | `https://api.anthropic.com/v1` | `claude-3-5-sonnet-latest` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
+| `ollama` | `http://localhost:11434/v1` | `llama3.2-vision` |
+| `vllm` | `http://localhost:8000/v1` | `typhoon-ocr` |
+| `lmstudio` | `http://localhost:1234/v1` | `local-model` |
+| `llamacpp` | `http://localhost:8080/v1` | `local-model` |
+
+Anthropic และ Gemini วิ่งผ่าน OpenAI-compatible layer และถือเป็น **experimental** ควรตรวจว่า model รองรับภาพก่อนใช้จริง
+
+```ts
+import {
+  createEngineForConfig,
+  createOpenAiFieldExtractor,
+  resolveEngineOptions,
+  readSlip,
+} from 'tool-payment-ocr'
+
+const config = { provider: 'ollama' } as const
+
+const reading = await readSlip(imageBuffer, {
+  engine: createEngineForConfig(config),
+  fieldExtractor: createOpenAiFieldExtractor(resolveEngineOptions(config)),
+  aiFields: true,
+})
+```
+
+`aiFields` ให้โมเดลอ่านทุก Field ไม่ใช่แค่ Field ที่ parser หาไม่เจอ แต่ parser ยังชนะ: ถ้าค่าต่างกันจะได้ `parser-extractor-mismatch` และ `needsReview` เป็น true โดยเก็บค่าจาก parser
+
+### Command line
+
+```bash
+npx tool-payment-ocr read slip.png --json
+npx tool-payment-ocr read slip.png --provider openai --model gpt-4o-mini
+npx tool-payment-ocr read slip.png --provider ollama --ai-fields
+npx tool-payment-ocr read slip.png --engine http://localhost:8080/v1 --timeout 15000
+```
+
+Flags: `--json`, `--provider`, `--engine`, `--model`, `--api-key`, `--timeout`, `--ai-fields` / `--no-ai-fields`
+
+Env fallback: `OCR_PROVIDER`, `OCR_BASE_URL`, `OCR_MODEL`, `OCR_API_KEY`, `OCR_TIMEOUT_MS`, `OCR_AI_FIELDS` และ provider จะอ่าน key ของตัวเอง (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`) ด้วย — flag ชนะ env
+
 ### รัน HTTP service
 
 ```bash
+OCR_PROVIDER=ollama PORT=8787 tool-payment-ocr-serve
+# หรือชี้ไปยัง OpenAI-compatible server ใดก็ได้
 OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
+# เปิดให้ต้องใช้ bearer token
+OCR_AUTH_TOKEN=secret PORT=8787 tool-payment-ocr-serve
 ```
 
 | Route | Body | Response |
 | --- | --- | --- |
 | `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
 | `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [SlipReading, ...] }` |
-| `GET /health` | — | `{ "ok": true }` |
+| `GET /health` | — | `{ "ok": true }` หรือ `{ "ok": true, "engine": { "ok": true, "model": "..." } }` |
+
+ถ้าตั้ง `OCR_AUTH_TOKEN` route ที่อ่านภาพต้องส่ง `Authorization: Bearer <token>` ส่วน `/health` และ preflight ยังเปิด. CORS กับ `x-request-id` เปิดเป็นค่าเริ่มต้น
 
 Request ที่ผิดรูปแบบได้ 4xx สลิปที่อ่านไม่ได้ได้ 200 พร้อม Reading ที่ติด warning service ไม่เขียนภาพลงดิสก์และไม่ log เนื้อหาภาพ จำกัด body ที่ 10 MiB
 
@@ -151,7 +210,13 @@ Request ที่ผิดรูปแบบได้ 4xx สลิปที่�
 type ReadSlipOptions = {
   engine?: Engine                 // default: ไม่มี — QR อย่างเดียว
   fieldExtractor?: FieldExtractor // default: ไม่มี — ไม่มี call ที่สอง
-  confidenceThreshold?: number    // default: 0.7
+  confidenceThreshold?: number | Partial<Record<keyof SlipFields, number>> // default: 0.7
+  aiFields?: boolean              // default: false — extractor อ่านทุก Field, parser ชนะ
+  standaloneDate?: boolean        // default: false — อ่านบรรทัดวันที่ไม่มี label
+  bankLayouts?: boolean           // default: false — เดา payer/payee จาก layout ธนาคาร
+  includeTranscript?: boolean     // default: false — ข้อความดิบเป็น PII
+  includeTimings?: boolean        // default: false — เวลาแต่ละ stage
+  cache?: boolean | SlipCache     // default: false — cache ตาม fingerprint
 }
 ```
 

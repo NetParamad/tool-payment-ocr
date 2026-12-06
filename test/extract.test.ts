@@ -163,10 +163,123 @@ describe("when the transcription has no recognisable values", () => {
   })
 })
 
+describe("extractor output the transcription does not support", () => {
+  const JUNK = {
+    issuer: "ธ.ก居室ไทย",
+    refNo: "ธ.ก居室ไทย",
+    amount: "xxx-x-x1218-x",
+    payer: "นาย พิจักษณ์ อุตตราพัธ",
+    payee: "บริษัทที่ไม่มีอยู่จริง จำกัด",
+    channel: "ช่องทางปลอม",
+    fee: "xxx",
+    paidAt: "ไม่ใช่วันที่",
+  }
+
+  function junkExtractor(fields: Record<string, string>): FieldExtractor {
+    return {
+      name: "junk-fields",
+      async extract() {
+        return { fields }
+      },
+    }
+  }
+
+  it("drops every unsupported value and keeps no wrong field", async () => {
+    const reading = await readSlip(await blankPng(), {
+      engine: transcribingEngine("ภาพเบลอ อ่านไม่ออก"),
+      fieldExtractor: junkExtractor(JUNK),
+    })
+
+    expect(reading.fields).toBeNull()
+    const rejectedFields = reading.warnings
+      .filter((warning) => warning.code === "extraction-rejected")
+      .map((warning) => warning.field)
+    expect(new Set(rejectedFields)).toEqual(
+      new Set(["issuer", "refNo", "amount", "payer", "payee", "channel", "fee", "paidAt"]),
+    )
+    for (const value of Object.values(reading.fields ?? {})) expect(value).toBeNull()
+  })
+
+  it("keeps a supported value while rejecting the rest", async () => {
+    const reading = await readSlip(await blankPng(), {
+      engine: transcribingEngine("จำนวนเงิน 250.00 บาท"),
+      fieldExtractor: junkExtractor(JUNK),
+    })
+
+    expect(reading.fields?.amount).toEqual({ minor: 25000, currency: "THB" })
+    expect(reading.fields?.refNo ?? null).toBeNull()
+    expect(reading.fields?.payer ?? null).toBeNull()
+    expect(reading.fields?.payee ?? null).toBeNull()
+    expect(reading.fields?.issuer ?? null).toBeNull()
+    expect(reading.warnings.map((warning) => warning.code)).toContain("extraction-rejected")
+  })
+})
+
 describe("parseSlipText", () => {
   it("does not guess an amount from an unlabelled number", () => {
     const raw = parseSlipText("โอนเงินสำเร็จ\n1234567890123")
 
     expect(raw.amount).toBeUndefined()
+  })
+
+  it("does not read a payee out of the word 'Total'", () => {
+    const raw = parseSlipText("Total amount 5.00\nจำนวนเงิน 5.00")
+
+    expect(raw.payee).toBeUndefined()
+  })
+
+  it("reads every transfer-amount label the banks print", () => {
+    for (const label of ["จำนวนเงินโอน", "เงินโอน", "จำนวนที่โอน", "transfer amount"]) {
+      expect(parseSlipText(`${label} 1,234.50`).amount, label).toBe("1,234.50")
+    }
+  })
+
+  it("does not treat a bare จำนวน as an amount label", () => {
+    expect(parseSlipText("จำนวน 5.00").amount).toBeUndefined()
+  })
+})
+
+describe("a transcription laid out as a markdown table", () => {
+  const TABLE = `| รายการ | ข้อมูล |
+| --- | --- |
+| วันที่ | 02 ม.ค. 2567 - 12:57 |
+| จำนวนเงิน | 1,234.50 บาท |
+| เลขที่รายการ | 016275104552BTF04999 |
+| ช่องทาง | K PLUS |`
+
+  it("reads the value from the cell after the label", async () => {
+    const reading = await readSlip(await blankPng(), {
+      engine: transcribingEngine(TABLE),
+      fieldExtractor: alwaysFails,
+    })
+
+    expect(reading.fields?.amount).toEqual({ minor: 123450, currency: "THB" })
+    expect(reading.fields?.refNo).toBe("016275104552BTF04999")
+    expect(reading.fields?.paidAt?.iso).toBe("2024-01-02T05:57:00.000Z")
+    expect(reading.fields?.channel).toBe("K PLUS")
+  })
+
+  it("merges a Thai time printed in its own cell", async () => {
+    const reading = await readSlip(await blankPng(), {
+      engine: transcribingEngine(
+        `| วันที่ | 31/12/2567 |
+| เวลา | 14:30 |
+| จำนวนเงิน | 10.00 |`,
+      ),
+      fieldExtractor: alwaysFails,
+    })
+
+    expect(reading.fields?.paidAt?.iso).toBe("2024-12-31T07:30:00.000Z")
+  })
+})
+
+describe("a time printed on its own line", () => {
+  it("merges into the date even when a channel is present", async () => {
+    const reading = await readSlip(await blankPng(), {
+      engine: transcribingEngine("วันที่ 31/12/2567\nเวลา 14:30\nช่องทาง K PLUS\nจำนวนเงิน 10.00"),
+      fieldExtractor: alwaysFails,
+    })
+
+    expect(reading.fields?.paidAt?.iso).toBe("2024-12-31T07:30:00.000Z")
   })
 })

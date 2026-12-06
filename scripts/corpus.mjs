@@ -7,10 +7,13 @@
 import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { readSlip, typhoonEngine } from "../dist/index.js"
+import { parseSlipText } from "../dist/extract/parse-text.js"
+import { normalizeRawFields } from "../dist/extract/raw.js"
 
 const ROOT = new URL("../corpus/", import.meta.url).pathname
 const FIELDS = ["issuer", "refNo", "amount", "paidAt"]
 const STRICT = process.argv.includes("--strict")
+const STAGES = process.argv.includes("--stages")
 
 const realEngineUrl = process.env.SLIP_OCR_ENGINE_URL
 
@@ -86,6 +89,7 @@ async function main() {
     : (entry) => replayEngine(entry.text)
 
   const scores = new Map()
+  const parserScores = new Map()
   const mismatches = []
   const unsafe = []
 
@@ -114,20 +118,44 @@ async function main() {
       }
       scores.set(key, bucket)
     }
+
+    if (STAGES) {
+      // The deterministic parser alone, with no engine, is the baseline the
+      // engine's contribution is measured against.
+      const parserFields = normalizeRawFields(parseSlipText(entry.text))
+      for (const field of FIELDS) {
+        const key = `${entry.issuer}`
+        const bucket =
+          parserScores.get(key) ?? Object.fromEntries(FIELDS.map((f) => [f, [0, 0]]))
+        const actual = get(parserFields, field)
+        const expected = expectedValue(entry.expected.expected, field)
+
+        if (expected === null || expected === undefined) continue
+        bucket[field][1] += 1
+        if (actual === expected) bucket[field][0] += 1
+        parserScores.set(key, bucket)
+      }
+    }
   }
 
-  const header = ["issuer".padEnd(14), ...FIELDS.map((field) => field.padEnd(10))].join("")
-  console.error(header)
-  console.error("-".repeat(header.length))
+  function printTable(title, table) {
+    const header = ["issuer".padEnd(14), ...FIELDS.map((field) => field.padEnd(10))].join("")
+    console.error(`\n${title}`)
+    console.error(header)
+    console.error("-".repeat(header.length))
 
-  for (const [issuer, bucket] of [...scores].sort()) {
-    const cells = FIELDS.map((field) => {
-      const [hit, total] = bucket[field]
-      const value = total === 0 ? "n/a" : `${((hit / total) * 100).toFixed(0)}% (${hit}/${total})`
-      return value.padEnd(10)
-    })
-    console.error(issuer.padEnd(14) + cells.join(""))
+    for (const [issuer, bucket] of [...table].sort()) {
+      const cells = FIELDS.map((field) => {
+        const [hit, total] = bucket[field]
+        const value = total === 0 ? "n/a" : `${((hit / total) * 100).toFixed(0)}% (${hit}/${total})`
+        return value.padEnd(10)
+      })
+      console.error(issuer.padEnd(14) + cells.join(""))
+    }
   }
+
+  printTable("pipeline accuracy (QR + engine + extractor)", scores)
+  if (STAGES) printTable("parser-only accuracy (no engine)", parserScores)
 
   if (mismatches.length > 0) {
     console.error("\nmismatches:")

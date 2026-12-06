@@ -61,7 +61,9 @@ function parsePaymentQr(payload: string): QrFields | null {
     refNo: parsed.ref1 ?? null,
     amount: minor === null ? null : { minor, currency: "THB" },
     payee: parsed.merchantName ?? null,
-    crcValid: parsed.valid,
+    // `parsed.valid` covers the whole payload; only the CRC tag answers the
+    // question this field asks, so a duplicate tag must not look like a bad checksum.
+    crcValid: verifyCrc(payload, "63"),
   }
 }
 

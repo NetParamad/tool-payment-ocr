@@ -34,6 +34,17 @@ async function finderPatternPng(size = 400): Promise<Buffer> {
 
 const TRANS_REF = "016275104552BTF04999"
 
+/** Thai slip text with no QR, sized so glyphs are clear at 1:1 pixels. */
+async function thaiTextPng(): Promise<Buffer> {
+  const text = "โอนเงินสำเร็จ จำนวน 1,234.50 บาท นายพิจักษณ์ อุตตราพัธ"
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="160">
+    <rect width="900" height="160" fill="#fff"/>
+    <text x="20" y="100" font-family="Thonburi, Helvetica, sans-serif" font-size="52" fill="#000">${text}</text>
+  </svg>`
+
+  return sharp(Buffer.from(svg)).png().toBuffer()
+}
+
 const heading = "reads a slip whose QR is intact"
 
 describe(heading, () => {
@@ -100,6 +111,14 @@ describe("reads a slip whose QR is missing", () => {
 
     expect(reading.source.qr).toBe("unreadable")
     expect(reading.warnings.map((warning) => warning.code)).toContain("qr-unreadable")
+  })
+
+  it("treats Thai text with no QR as having no QR", async () => {
+    const reading = await readSlip(await thaiTextPng())
+
+    expect(reading.source.qr).toBe("absent")
+    expect(reading.warnings.map((warning) => warning.code)).toContain("qr-absent")
+    expect(reading.warnings.map((warning) => warning.code)).not.toContain("qr-unreadable")
   })
 })
 

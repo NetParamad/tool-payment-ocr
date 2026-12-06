@@ -1,20 +1,44 @@
+import { randomUUID, timingSafeEqual } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { readSlips } from "./batch.js"
 import { readSlip } from "./read-slip.js"
 import type { Engine } from "./engine/types.js"
 import type { FieldExtractor } from "./extract/llm.js"
-import type { SlipReading } from "./types.js"
+import type { ConfidenceThreshold, SlipReading } from "./types.js"
 
 export type SlipServerOptions = {
   engine?: Engine
   fieldExtractor?: FieldExtractor
-  confidenceThreshold?: number
+  confidenceThreshold?: ConfidenceThreshold
   concurrency?: number
+  /** Cross-check every field with the extractor; parser wins. Defaults to false. */
+  aiFields?: boolean
   /** Rejects larger bodies. Defaults to 10 MiB. */
   maxBodyBytes?: number
+  /** Adds CORS headers and answers preflight. Defaults to true. */
+  cors?: boolean
+  /** Value for access-control-allow-origin. Defaults to "*". */
+  corsOrigin?: string
+  /** When set, POST routes require `Authorization: Bearer <token>`. */
+  authToken?: string
 }
 
 const DEFAULT_MAX_BODY = 10 * 1024 * 1024
+
+function applyCors(response: ServerResponse, origin: string): void {
+  response.setHeader("access-control-allow-origin", origin)
+  response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS")
+  response.setHeader("access-control-allow-headers", "content-type, authorization, x-request-id")
+  response.setHeader("access-control-expose-headers", "x-request-id")
+}
+
+function isAuthorized(request: IncomingMessage, token: string): boolean {
+  const header = request.headers.authorization
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) return false
+  const provided = Buffer.from(header.slice("Bearer ".length))
+  const expected = Buffer.from(token)
+  return provided.length === expected.length && timingSafeEqual(provided, expected)
+}
 
 function sendJson(response: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body)
@@ -43,6 +67,11 @@ function isImage(contentType: string | undefined): boolean {
   return typeof contentType === "string" && contentType.startsWith("image/")
 }
 
+function requestIdFor(request: IncomingMessage): string {
+  const incoming = request.headers["x-request-id"]
+  return typeof incoming === "string" && incoming.length > 0 ? incoming : randomUUID()
+}
+
 /**
  * An HTTP handler over the same reading. Malformed requests get an error
  * status; an unreadable slip does not, because that is a legitimate reading.
@@ -52,6 +81,8 @@ export function createSlipHandler(
   options: SlipServerOptions,
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   const limit = options.maxBodyBytes ?? DEFAULT_MAX_BODY
+  const corsOrigin = options.corsOrigin ?? "*"
+  const cors = options.cors ?? true
 
   const readOptions = {
     ...(options.engine ? { engine: options.engine } : {}),
@@ -59,18 +90,38 @@ export function createSlipHandler(
     ...(options.confidenceThreshold !== undefined
       ? { confidenceThreshold: options.confidenceThreshold }
       : {}),
+    ...(options.aiFields ? { aiFields: true } : {}),
   }
 
   return async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost")
+    response.setHeader("x-request-id", requestIdFor(request))
+    if (cors) applyCors(response, corsOrigin)
+
+    if (request.method === "OPTIONS") {
+      response.writeHead(204)
+      response.end()
+      return
+    }
 
     if (request.method === "GET" && url.pathname === "/health") {
+      if (options.engine?.check) {
+        const health = await options.engine.check()
+        sendJson(response, 200, { ok: health.ok, engine: health })
+        return
+      }
       sendJson(response, 200, { ok: true })
       return
     }
 
     if (request.method !== "POST") {
       sendJson(response, 404, { error: "not found" })
+      return
+    }
+
+    if (options.authToken && !isAuthorized(request, options.authToken)) {
+      response.setHeader("www-authenticate", "Bearer")
+      sendJson(response, 401, { error: "unauthorized" })
       return
     }
 

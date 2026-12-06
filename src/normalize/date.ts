@@ -30,6 +30,14 @@ const THAI_MONTHS: Record<string, number> = {
 
 const THAILAND_OFFSET_MINUTES = 7 * 60
 
+/**
+ * Optional clock suffix. A separator is required before the time: whitespace
+ * (optionally followed by "เวลา"/"time"), or a punctuation mark / ISO "T".
+ * Without a separator, digits glued to the date are not read as a clock.
+ */
+const TIME_SUFFIX =
+  String.raw`(?:(?:\s+(?:เวลา|\btime\b)?\s*|\s*[-–—,T]\s*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?`
+
 /** Buddhist-era years are CE + 543. Two-digit years are read as Buddhist era. */
 export function normalizeYear(year: number): number {
   if (year > 2400) return year - 543
@@ -49,8 +57,15 @@ function buildTime(
   const ceYear = normalizeYear(year)
   if (month < 1 || month > 12 || day < 1 || day > 31) return null
   if (hour > 23 || minute > 59 || second > 59) return null
+  if (ceYear < 1900 || ceYear > 2200) return null
 
   const utcMillis = Date.UTC(ceYear, month - 1, day, hour, minute, second)
+  const date = new Date(utcMillis)
+
+  // Date.UTC rolls 31 February into March, so a day that does not survive the
+  // round trip is not a real date and must not become a silent wrong answer.
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null
+
   const iso = new Date(utcMillis - THAILAND_OFFSET_MINUTES * 60_000).toISOString()
 
   return { iso, display }
@@ -65,9 +80,11 @@ export function parseThaiDateTime(raw: string): SlipTime | null {
   const text = toArabicDigits(raw).trim()
   const display = raw.trim()
 
-  const withThaiMonth = /(\d{1,2})\s*([\u0E00-\u0E7F.]+?)\s*(\d{2,4})(?:\D{0,3}(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(
-    text,
-  )
+  // Date then an optional clock. A separator (space, punctuation or ISO "T")
+  // is required before the time so a stray digit run cannot become one.
+  const withThaiMonth = new RegExp(
+    String.raw`(\d{1,2})\s*([\u0E00-\u0E7F.]+?)\s*(\d{2,4})` + TIME_SUFFIX,
+  ).exec(text)
   if (withThaiMonth) {
     const month = THAI_MONTHS[withThaiMonth[2]!]
     if (month) {
@@ -83,8 +100,9 @@ export function parseThaiDateTime(raw: string): SlipTime | null {
     }
   }
 
-  const yearFirst =
-    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\D{0,3}(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(text)
+  const yearFirst = new RegExp(
+    String.raw`^(\d{4})[-/](\d{1,2})[-/](\d{1,2})` + TIME_SUFFIX,
+  ).exec(text)
   if (yearFirst) {
     return buildTime(
       Number(yearFirst[3]),
@@ -97,8 +115,9 @@ export function parseThaiDateTime(raw: string): SlipTime | null {
     )
   }
 
-  const dayFirst =
-    /^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})(?:\D{0,3}(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(text)
+  const dayFirst = new RegExp(
+    String.raw`^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})` + TIME_SUFFIX,
+  ).exec(text)
   if (dayFirst) {
     return buildTime(
       Number(dayFirst[1]),

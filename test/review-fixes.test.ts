@@ -2,6 +2,7 @@ import QRCode from "qrcode"
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
 import { readSlip, typhoonEngine, type FieldExtractor } from "../src/index.js"
+import { sniffMime } from "../src/image/mime.js"
 import { buildSlipVerifyPayload } from "../src/qr/slip-verify.js"
 
 const TRANS_REF = "016275104552BTF04999"
@@ -118,6 +119,35 @@ describe("a weakly read required field", () => {
 
     expect(calls).toBe(0)
   })
+
+  it("triggers when every field was parsed but one is below the threshold", async () => {
+    let calls = 0
+    const extractor: FieldExtractor = {
+      name: "counting",
+      async extract() {
+        calls += 1
+        return { fields: {} }
+      },
+    }
+
+    await readSlip(await blankPng(), {
+      engine: transcribingEngine(`${COMPLETE_TEXT}\nค่าธรรมเนียม 0.00 บาท\nช่องทาง K PLUS`),
+      fieldExtractor: extractor,
+      confidenceThreshold: 0.9,
+    })
+
+    expect(calls).toBe(1)
+  })
+})
+
+describe("image type sniffing", () => {
+  it("checks the whole RIFF fourcc instead of trusting the container prefix", () => {
+    const wave = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45])
+    const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])
+
+    expect(sniffMime(wave)).not.toBe("image/webp")
+    expect(sniffMime(webp)).toBe("image/webp")
+  })
 })
 
 describe("fingerprinting", () => {
@@ -150,5 +180,38 @@ describe("an unrecognized QR", () => {
     expect(reading.warnings.map((warning) => warning.code)).toContain("qr-unrecognized")
     expect(reading.fields?.amount).toEqual({ minor: 123450, currency: "THB" })
     expect(reading.needsReview).toBe(true)
+  })
+})
+
+describe("opt-in transcript and timings", () => {
+  it("includes the raw transcription only when asked", async () => {
+    const withFlag = await readSlip(await blankPng(), {
+      engine: transcribingEngine(COMPLETE_TEXT),
+      includeTranscript: true,
+    })
+    expect(withFlag.transcript).toBe(COMPLETE_TEXT)
+
+    const without = await readSlip(await blankPng(), {
+      engine: transcribingEngine(COMPLETE_TEXT),
+    })
+    expect("transcript" in without).toBe(false)
+  })
+
+  it("reports per-stage timings only when asked", async () => {
+    const withFlag = await readSlip(await blankPng(), {
+      engine: transcribingEngine(COMPLETE_TEXT),
+      includeTimings: true,
+    })
+
+    expect(withFlag.timings).toBeDefined()
+    expect(withFlag.timings?.qrMs).toBeGreaterThanOrEqual(0)
+    expect(withFlag.timings?.engineMs).toBeGreaterThanOrEqual(0)
+    expect(withFlag.timings?.extractorMs).toBeNull()
+    expect(withFlag.timings?.totalMs).toBeGreaterThanOrEqual(withFlag.timings!.qrMs)
+
+    const without = await readSlip(await blankPng(), {
+      engine: transcribingEngine(COMPLETE_TEXT),
+    })
+    expect("timings" in without).toBe(false)
   })
 })

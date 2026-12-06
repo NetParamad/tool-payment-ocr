@@ -75,4 +75,13 @@ describe("batch reading", () => {
   it("returns an empty array for no inputs", async () => {
     expect(await readSlips([])).toEqual([])
   })
+
+  it("falls back to a sane bound when the configured concurrency is not a number", async () => {
+    const images = await Promise.all([blankPng(200), blankPng(220)])
+
+    const readings = await readSlips(images, { concurrency: Number.NaN })
+
+    expect(readings).toHaveLength(2)
+    expect(readings.every((reading) => reading !== null && reading !== undefined)).toBe(true)
+  })
 })

@@ -28,7 +28,8 @@ export async function readSlips(
   options: ReadSlipsOptions = {},
 ): Promise<SlipReading[]> {
   const { concurrency = DEFAULT_CONCURRENCY, ...readOptions } = options
-  const limit = Math.max(1, Math.min(concurrency, inputs.length || 1))
+  const requested = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_CONCURRENCY
+  const limit = Math.max(1, Math.min(requested, inputs.length || 1))
   const results = new Array<SlipReading>(inputs.length)
   let cursor = 0
 

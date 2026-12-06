@@ -94,3 +94,83 @@ describe("survives an engine that is down", () => {
     expect(reading.warnings.map((warning) => warning.code)).toContain("engine-unavailable")
   })
 })
+
+describe("engine retries", () => {
+  it("retries a 5xx up to two times and returns the eventual answer", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      if (calls < 3) return new Response("boom", { status: 503 })
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
+
+    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+      bytes: Buffer.from("x"),
+      mimeType: "image/png",
+    })
+
+    expect(calls).toBe(3)
+    expect(result).toEqual({ text: "ok" })
+  })
+
+  it("gives up after two retries on a persistent 5xx", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      return new Response("boom", { status: 500 })
+    }
+
+    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+      bytes: Buffer.from("x"),
+      mimeType: "image/png",
+    })
+
+    expect(calls).toBe(3)
+    expect(result).toHaveProperty("error")
+  })
+
+  it("does not retry a 4xx", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      return new Response("bad request", { status: 400 })
+    }
+
+    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+      bytes: Buffer.from("x"),
+      mimeType: "image/png",
+    })
+
+    expect(calls).toBe(1)
+    expect(result).toHaveProperty("error")
+  })
+})
+
+describe("engine health", () => {
+  it("reports the model served by /models", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      expect(String(input)).toBe("http://gpu-box:9000/v1/models")
+      return new Response(JSON.stringify({ data: [{ id: "typhoon-ocr-2" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
+
+    const health = await typhoonEngine({ baseUrl: "http://gpu-box:9000/v1", fetch: fetchImpl }).check?.()
+
+    expect(health).toEqual({ ok: true, model: "typhoon-ocr-2" })
+  })
+
+  it("reports unhealthy when /models is unreachable", async () => {
+    const health = await typhoonEngine({
+      fetch: async () => {
+        throw new Error("connect ECONNREFUSED")
+      },
+    }).check?.()
+
+    expect(health).toEqual({ ok: false })
+  })
+})

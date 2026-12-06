@@ -8,14 +8,15 @@ import { toArabicDigits } from "./digits.js"
 export function parseAmountToMinor(raw: string): Money | null {
   const cleaned = toArabicDigits(raw)
     .replace(/บาท|thb|฿/gi, "")
-    .replace(/[\s,]/g, "")
+    .replace(/\s/g, "")
 
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(cleaned)
+  const match = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(cleaned)
   if (!match) return null
 
-  const whole = Number(match[1])
-  const fraction = (match[2] ?? "").padEnd(2, "0")
-  const minor = whole * 100 + Number(fraction)
+  const [wholePart, fractionPart = ""] = match[0].replace(/,/g, "").split(".")
+  const whole = Number(wholePart)
+  const fraction = Number(fractionPart.padEnd(2, "0"))
+  const minor = whole * 100 + fraction
 
   if (!Number.isSafeInteger(minor)) return null
   return { minor, currency: "THB" }

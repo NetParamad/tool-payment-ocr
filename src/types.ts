@@ -35,6 +35,8 @@ export type WarningCode =
   | "missing-field"
   | "issuer-unknown"
   | "unparsed-date"
+  | "extraction-rejected"
+  | "parser-extractor-mismatch"
   | "internal-error"
 
 export type Warning = {
@@ -55,6 +57,26 @@ export type SlipReading = {
     qr: QrStatus
     engine: string | null
   }
+  /** Raw engine transcription. Only present when the caller opts in, because it is PII. */
+  transcript?: string
+  /** Per-stage durations in milliseconds. Only present when the caller opts in. */
+  timings?: SlipTimings
+}
+
+export type SlipTimings = {
+  qrMs: number
+  engineMs: number | null
+  extractorMs: number | null
+  totalMs: number
+}
+
+/** A single default, or one threshold per field. */
+export type ConfidenceThreshold = number | Partial<Record<keyof SlipFields, number>>
+
+/** A cache a caller can supply, or let the package keep in memory. */
+export type SlipCache = {
+  get(key: string): SlipReading | undefined
+  set(key: string, reading: SlipReading): void
 }
 
 export type ImageInput = Buffer | Uint8Array
@@ -78,8 +100,39 @@ export type ReadSlipOptions = {
    */
   fieldExtractor?: FieldExtractor
   /**
-   * Fields at or below this confidence, and required fields that are absent,
-   * push the reading into review. Defaults to 0.7.
+   * Fields below this confidence, and required fields that are absent, push
+   * the reading into review. A number applies to every field; an object
+   * overrides selected fields and leaves the rest at 0.7.
    */
-  confidenceThreshold?: number
+  confidenceThreshold?: ConfidenceThreshold
+  /**
+   * Read a date that sits on its own line with no label. Defaults to false:
+   * the parser otherwise refuses to guess from an unlabelled line.
+   */
+  standaloneDate?: boolean
+  /**
+   * Apply bank-specific line heuristics for payer and payee. Defaults to
+   * false because the layout is inferred rather than parsed.
+   */
+  bankLayouts?: boolean
+  /**
+   * Ask the field extractor for every field, even ones the parser read, and
+   * cross-check the two. The parser value wins on disagreement, which becomes
+   * a parser-extractor-mismatch warning. Defaults to false.
+   */
+  aiFields?: boolean
+  /**
+   * Cache readings by fingerprint. `true` uses an in-memory store; pass your
+   * own store to control lifetime. Defaults to false.
+   */
+  cache?: boolean | SlipCache
+  /**
+   * Include the raw engine transcription in the reading. Defaults to false:
+   * the transcription is personal data and should be opt-in.
+   */
+  includeTranscript?: boolean
+  /**
+   * Include per-stage durations in the reading. Defaults to false.
+   */
+  includeTimings?: boolean
 }

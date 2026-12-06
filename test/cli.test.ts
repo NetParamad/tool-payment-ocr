@@ -1,0 +1,187 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import sharp from "sharp"
+import { afterAll, describe, expect, it } from "vitest"
+import { parseCliArgs, runCli, type CliIo } from "../src/cli.js"
+
+function captureIo(): CliIo & { outText: () => string; errText: () => string } {
+  let out = ""
+  let err = ""
+  return {
+    out: (text) => {
+      out += text
+    },
+    err: (text) => {
+      err += text
+    },
+    outText: () => out,
+    errText: () => err,
+  }
+}
+
+describe("parseCliArgs", () => {
+  it("reads a file with json output", () => {
+    expect(parseCliArgs(["read", "slip.png", "--json"])).toMatchObject({
+      file: "slip.png",
+      baseUrl: null,
+      json: true,
+      aiFields: null,
+    })
+  })
+
+  it("accepts an engine base URL in both forms", () => {
+    expect(parseCliArgs(["read", "slip.png", "--engine", "http://box:8080/v1"]).baseUrl).toBe(
+      "http://box:8080/v1",
+    )
+    expect(parseCliArgs(["read", "slip.png", "--engine=http://box:8080/v1"]).baseUrl).toBe(
+      "http://box:8080/v1",
+    )
+  })
+
+  it("accepts a provider, model, key, timeout and ai-fields", () => {
+    const options = parseCliArgs([
+      "read",
+      "slip.png",
+      "--provider",
+      "ollama",
+      "--model",
+      "llava",
+      "--api-key",
+      "secret",
+      "--timeout",
+      "15000",
+      "--ai-fields",
+    ])
+
+    expect(options).toMatchObject({
+      provider: "ollama",
+      model: "llava",
+      apiKey: "secret",
+      timeoutMs: 15000,
+      aiFields: true,
+    })
+  })
+
+  it("lets --no-ai-fields override the environment", () => {
+    expect(parseCliArgs(["read", "slip.png", "--no-ai-fields"]).aiFields).toBe(false)
+  })
+
+  it("accepts inline values for every value flag", () => {
+    const options = parseCliArgs([
+      "read",
+      "slip.png",
+      "--provider=gemini",
+      "--model=gemini-2.0-flash",
+      "--timeout=5000",
+    ])
+
+    expect(options).toMatchObject({ provider: "gemini", model: "gemini-2.0-flash", timeoutMs: 5000 })
+  })
+
+  it("rejects an unknown command or option", () => {
+    expect(() => parseCliArgs(["write", "slip.png"])).toThrow(/Usage/)
+    expect(() => parseCliArgs(["read", "slip.png", "--nope"])).toThrow(/unknown option/)
+    expect(() => parseCliArgs(["read", "slip.png", "--timeout", "soon"])).toThrow(
+      /positive number/,
+    )
+  })
+})
+
+describe("runCli", () => {
+  const tmp = mkdtemp(join(tmpdir(), "tool-payment-ocr-cli-"))
+
+  afterAll(async () => {
+    await rm(await tmp, { recursive: true, force: true })
+  })
+
+  it("writes a reading as JSON for a real image", async () => {
+    const dir = await tmp
+    const file = join(dir, "blank.png")
+    await writeFile(
+      file,
+      await sharp({ create: { width: 200, height: 200, channels: 3, background: "#fff" } })
+        .png()
+        .toBuffer(),
+    )
+    const io = captureIo()
+
+    const code = await runCli(["read", file, "--json"], io)
+
+    expect(code).toBe(0)
+    const reading = JSON.parse(io.outText()) as { source: { qr: string }, needsReview: boolean }
+    expect(reading.source.qr).toBe("absent")
+    expect(reading.needsReview).toBe(true)
+  })
+
+  it("returns a usage exit code for bad arguments", async () => {
+    const io = captureIo()
+
+    expect(await runCli(["read"], io)).toBe(2)
+    expect(io.errText()).toContain("Usage")
+  })
+
+  it("sends the image to the configured AI endpoint", async () => {
+    const dir = await tmp
+    const file = join(dir, "ai.png")
+    await writeFile(
+      file,
+      await sharp({ create: { width: 200, height: 200, channels: 3, background: "#fff" } })
+        .png()
+        .toBuffer(),
+    )
+
+    const seen: string[] = []
+    const server = createServer((request, response) => {
+      seen.push(String(request.headers["authorization"] ?? ""))
+      request.resume()
+      request.on("end", () => {
+        response.writeHead(200, { "content-type": "application/json" })
+        response.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "จำนวนเงิน 250.00 บาท\nเลขที่รายการ KTB2610021042000123",
+                },
+              },
+            ],
+          }),
+        )
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address() as AddressInfo
+
+    try {
+      const io = captureIo()
+      const code = await runCli(
+        [
+          "read",
+          file,
+          "--json",
+          "--engine",
+          `http://127.0.0.1:${address.port}/v1`,
+          "--model",
+          "fake-vision",
+          "--api-key",
+          "secret",
+        ],
+        io,
+      )
+
+      expect(code).toBe(0)
+      const reading = JSON.parse(io.outText()) as {
+        fields: { amount: { minor: number } }
+        source: { engine: string }
+      }
+      expect(reading.source.engine).toBe("fake-vision")
+      expect(reading.fields.amount.minor).toBe(25000)
+      expect(seen[0]).toBe("Bearer secret")
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})

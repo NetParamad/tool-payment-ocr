@@ -13,6 +13,10 @@
 - `aiFields` mode: the extractor reads every field, the parser stays
   authoritative, and a disagreement raises `parser-extractor-mismatch`.
 - Engine health probe (`check()`, `GET /models`) and retry for timeouts and 5xx.
+- Retry also covers 429 and honours `Retry-After`; the field extractor shares the
+  same request path and exposes its own `check()`.
+- QR finder detection has a bounded work budget, so a text-heavy image cannot
+  make the scan blow up.
 - `standaloneDate`, `bankLayouts`, per-field `confidenceThreshold`,
   `includeTranscript`, `includeTimings`, fingerprint cache and `readPdf`.
 - HTTP CORS, `x-request-id` and optional bearer-token auth (`OCR_AUTH_TOKEN`).
@@ -24,6 +28,7 @@
   in size, geometry and quiet zone.
 - Extractor values are validated: unknown issuer, malformed reference, and text
   not present in the transcription are dropped with `extraction-rejected`.
+- Image preprocessing preserves aspect ratio across EXIF rotation.
 - Cache keys include option flags and engine identity, so unrelated readings
   cannot collide.
 

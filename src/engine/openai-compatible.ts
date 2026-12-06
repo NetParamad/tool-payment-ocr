@@ -1,3 +1,4 @@
+import { requestChatCompletion } from "./chat.js"
 import type { Engine, EngineHealth, EngineImage, EngineResult } from "./types.js"
 
 export const TRANSCRIBE_PROMPT =
@@ -15,21 +16,14 @@ export type OpenAiCompatibleEngineOptions = {
   name?: string
   prompt?: string
   fetch?: typeof fetch
-  /** Retries after the first attempt, only for timeouts and 5xx. Defaults to 2. */
+  /** Retries after the first attempt, only for timeouts, 5xx and 429. Defaults to 2. */
   maxRetries?: number
-}
-
-type ChatCompletionResponse = {
-  choices?: { message?: { content?: unknown } }[]
+  /** Base backoff between retries. Defaults to 200ms. */
+  retryDelayMs?: number
 }
 
 type ModelsResponse = {
   data?: { id?: unknown }[]
-}
-
-type Attempt = {
-  result: EngineResult
-  retryable: boolean
 }
 
 export const DEFAULT_BASE_URL = "http://localhost:8000/v1"
@@ -47,23 +41,17 @@ export function createOpenAiCompatibleEngine(
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "")
   const model = options.model ?? DEFAULT_MODEL
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES
   const prompt = options.prompt ?? TRANSCRIBE_PROMPT
-  const doFetch = options.fetch ?? fetch
   const name = options.name ?? model
 
-  const headers = (): Record<string, string> => ({
-    "content-type": "application/json",
-    ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
-  })
-
-  async function attempt(image: EngineImage): Promise<Attempt> {
-    let response: Response
-    try {
-      response = await doFetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({
+  return {
+    name,
+    cacheKey: `${baseUrl}|${model}|${name}`,
+    async read(image: EngineImage): Promise<EngineResult> {
+      const outcome = await requestChatCompletion({
+        baseUrl,
+        timeoutMs,
+        body: {
           model,
           temperature: 0,
           messages: [
@@ -75,76 +63,23 @@ export function createOpenAiCompatibleEngine(
               ],
             },
           ],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
+        },
+        ...(options.apiKey ? { apiKey: options.apiKey } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+        ...(options.retryDelayMs !== undefined ? { retryDelayMs: options.retryDelayMs } : {}),
       })
-    } catch (error) {
-      const aborted = error instanceof Error && error.name === "TimeoutError"
-      return {
-        retryable: aborted,
-        result: {
-          error: {
-            kind: aborted ? "timeout" : "unavailable",
-            message: aborted
-              ? `engine did not answer within ${timeoutMs}ms`
-              : `engine unreachable: ${error instanceof Error ? error.message : String(error)}`,
-          },
-        },
-      }
-    }
 
-    if (!response.ok) {
-      return {
-        retryable: response.status >= 500,
-        result: {
-          error: { kind: "unavailable", message: `engine answered ${response.status}` },
-        },
-      }
-    }
-
-    let body: ChatCompletionResponse
-    try {
-      body = (await response.json()) as ChatCompletionResponse
-    } catch {
-      return {
-        retryable: false,
-        result: { error: { kind: "bad-response", message: "engine response was not JSON" } },
-      }
-    }
-
-    const content = body.choices?.[0]?.message?.content
-    if (typeof content !== "string" || content.trim().length === 0) {
-      return {
-        retryable: false,
-        result: { error: { kind: "bad-response", message: "engine response had no text" } },
-      }
-    }
-
-    return { retryable: false, result: { text: content } }
-  }
-
-  return {
-    name,
-    cacheKey: `${baseUrl}|${model}|${name}`,
-    async read(image: EngineImage): Promise<EngineResult> {
-      let last: EngineResult = {
-        error: { kind: "unavailable", message: "engine was not called" },
-      }
-
-      for (let retry = 0; retry <= maxRetries; retry += 1) {
-        const outcome = await attempt(image)
-        if ("text" in outcome.result) return outcome.result
-        last = outcome.result
-        if (!outcome.retryable) return last
-      }
-
-      return last
+      return "content" in outcome ? { text: outcome.content } : outcome
     },
     async check(): Promise<EngineHealth> {
       try {
-        const response = await doFetch(`${baseUrl}/models`, {
+        const response = await (options.fetch ?? fetch)(`${baseUrl}/models`, {
           method: "GET",
-          headers: headers(),
+          headers: {
+            "content-type": "application/json",
+            ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
+          },
           signal: AbortSignal.timeout(timeoutMs),
         })
         if (!response.ok) return { ok: false }

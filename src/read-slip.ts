@@ -262,6 +262,45 @@ type EngineRead = ReadingParts & {
  * second call runs when a required field is absent or was read too weakly to
  * trust, and it may fill any field the parse left empty, never overwrite one.
  */
+/**
+ * Fallbacks that only run after the label parser, all opt-in: a standalone
+ * date line, and bank-layout guesses for the parties. They write into the
+ * parser result rather than replacing it.
+ */
+function applyPostParseFallbacks(
+  text: string,
+  parsed: RawSlipFields,
+  parsedFields: Partial<SlipFields>,
+  confidence: SlipReading["confidence"],
+  options: ReadSlipOptions,
+  warnings: Warning[],
+): void {
+  if (options.standaloneDate && !parsed.paidAt && parsedFields.paidAt == null) {
+    const line = findStandaloneDate(text)
+    if (line) {
+      const date = parseThaiDateTime(line)
+      if (date) {
+        parsedFields.paidAt = date
+        confidence.paidAt = STANDALONE_CONFIDENCE
+      } else {
+        warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
+      }
+    }
+  }
+
+  if (options.bankLayouts) {
+    const layout = applyBankLayout(text, parsedFields.issuer ?? null)
+    if (parsedFields.payer == null && typeof layout.payer === "string" && layout.payer) {
+      parsedFields.payer = layout.payer
+      confidence.payer = HEURISTIC_CONFIDENCE
+    }
+    if (parsedFields.payee == null && typeof layout.payee === "string" && layout.payee) {
+      parsedFields.payee = layout.payee
+      confidence.payee = HEURISTIC_CONFIDENCE
+    }
+  }
+}
+
 async function readWithEngine(
   engine: Engine,
   options: ReadSlipOptions,
@@ -316,30 +355,7 @@ async function readWithEngine(
     warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
   }
 
-  if (options.standaloneDate && !parsed.paidAt && parsedFields.paidAt == null) {
-    const line = findStandaloneDate(result.text)
-    if (line) {
-      const date = parseThaiDateTime(line)
-      if (date) {
-        parsedFields.paidAt = date
-        confidence.paidAt = STANDALONE_CONFIDENCE
-      } else {
-        warnings.push(warning("unparsed-date", "อ่านวันที่บนสลิปไม่ได้", "paidAt"))
-      }
-    }
-  }
-
-  if (options.bankLayouts) {
-    const layout = applyBankLayout(result.text, parsedFields.issuer ?? null)
-    if (parsedFields.payer == null && typeof layout.payer === "string" && layout.payer) {
-      parsedFields.payer = layout.payer
-      confidence.payer = HEURISTIC_CONFIDENCE
-    }
-    if (parsedFields.payee == null && typeof layout.payee === "string" && layout.payee) {
-      parsedFields.payee = layout.payee
-      confidence.payee = HEURISTIC_CONFIDENCE
-    }
-  }
+  applyPostParseFallbacks(result.text, parsed, parsedFields, confidence, options, warnings)
 
   const allFieldKeys = Object.keys(emptyFields()) as (keyof SlipFields)[]
   const emptyFieldsList = allFieldKeys.filter((field) => parsedFields[field] == null)

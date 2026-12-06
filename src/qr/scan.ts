@@ -24,6 +24,9 @@ const MAX_TRIPLET_DISTANCE_MODULES = 200
 const MIN_TRIANGLE_SPAN_MODULES = 10
 const MIN_CORNER_ANGLE_DEGREES = 60
 const MAX_CORNER_ANGLE_DEGREES = 120
+/** Bounds the work on text-heavy images; a real QR passes long before this. */
+const MAX_CANDIDATES = 20_000
+const MAX_TRIPLET_CHECKS = 2_000_000
 
 export function decodeQr(pixels: Pixels): string | null {
   const result = jsQR(pixels.data, pixels.width, pixels.height, {
@@ -110,6 +113,7 @@ function findCandidates({ gray, width, height }: Pixels): FinderCandidate[] {
 
           if (hasQuietZone(gray, width, startX, x, y, module)) {
             candidates.push({ x: startX + total / 2, y, module })
+            if (candidates.length >= MAX_CANDIDATES) return candidates
           }
           runs = runs.slice(-1)
         }
@@ -190,9 +194,12 @@ function looksLikeQrGeometry(triplet: FinderCandidate[], module: number): boolea
 }
 
 function hasFinderTriplet(clusters: FinderCandidate[]): boolean {
+  let checks = 0
+
   for (let a = 0; a < clusters.length - 2; a += 1) {
     for (let b = a + 1; b < clusters.length - 1; b += 1) {
       for (let c = b + 1; c < clusters.length; c += 1) {
+        if (++checks > MAX_TRIPLET_CHECKS) return false
         const triplet = [clusters[a]!, clusters[b]!, clusters[c]!]
         if (!moduleSpreadAcceptable(triplet.map((item) => item.module))) continue
 

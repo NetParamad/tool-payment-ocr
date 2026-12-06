@@ -1,6 +1,6 @@
 import sharp from "sharp"
 import { describe, expect, it } from "vitest"
-import { readSlip, typhoonEngine } from "../src/index.js"
+import { createOpenAiFieldExtractor, readSlip, typhoonEngine } from "../src/index.js"
 import { DEFAULT_MODEL } from "../src/engine/openai-compatible.js"
 import { defineEngineContract } from "./contract/engine-contract.js"
 
@@ -107,7 +107,7 @@ describe("engine retries", () => {
       })
     }
 
-    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+    const result = await typhoonEngine({ fetch: fetchImpl, retryDelayMs: 0 }).read({
       bytes: Buffer.from("x"),
       mimeType: "image/png",
     })
@@ -123,13 +123,35 @@ describe("engine retries", () => {
       return new Response("boom", { status: 500 })
     }
 
-    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+    const result = await typhoonEngine({ fetch: fetchImpl, retryDelayMs: 0 }).read({
       bytes: Buffer.from("x"),
       mimeType: "image/png",
     })
 
     expect(calls).toBe(3)
     expect(result).toHaveProperty("error")
+  })
+
+  it("retries a 429 after Retry-After", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Response("slow down", { status: 429, headers: { "retry-after": "0" } })
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    }
+
+    const result = await typhoonEngine({ fetch: fetchImpl, retryDelayMs: 0 }).read({
+      bytes: Buffer.from("x"),
+      mimeType: "image/png",
+    })
+
+    expect(calls).toBe(2)
+    expect(result).toEqual({ text: "ok" })
   })
 
   it("does not retry a 4xx", async () => {
@@ -139,7 +161,7 @@ describe("engine retries", () => {
       return new Response("bad request", { status: 400 })
     }
 
-    const result = await typhoonEngine({ fetch: fetchImpl }).read({
+    const result = await typhoonEngine({ fetch: fetchImpl, retryDelayMs: 0 }).read({
       bytes: Buffer.from("x"),
       mimeType: "image/png",
     })
@@ -172,5 +194,40 @@ describe("engine health", () => {
     }).check?.()
 
     expect(health).toEqual({ ok: false })
+  })
+})
+
+describe("field extractor retry and health", () => {
+  it("retries a 5xx and then parses the JSON answer", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1
+      if (calls < 3) return new Response("boom", { status: 503 })
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"amount":"1,234.50"}' } }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+
+    const extractor = createOpenAiFieldExtractor({ fetch: fetchImpl, retryDelayMs: 0 })
+    const result = await extractor.extract({ text: "จำนวนเงิน 1,234.50", missing: ["amount"] })
+
+    expect(calls).toBe(3)
+    expect(result).toEqual({ fields: { amount: "1,234.50" } })
+  })
+
+  it("reports the model from /models", async () => {
+    const extractor = createOpenAiFieldExtractor({
+      baseUrl: "http://box:9000/v1",
+      fetch: async (input) => {
+        expect(String(input)).toBe("http://box:9000/v1/models")
+        return new Response(JSON.stringify({ data: [{ id: "fields-model" }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      },
+    })
+
+    expect(await extractor.check?.()).toEqual({ ok: true, model: "fields-model" })
   })
 })

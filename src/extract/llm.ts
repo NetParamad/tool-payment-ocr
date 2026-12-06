@@ -1,4 +1,5 @@
-import type { EngineError } from "../engine/types.js"
+import type { EngineError, EngineHealth } from "../engine/types.js"
+import { requestChatCompletion } from "../engine/chat.js"
 import { normalizeRawFields, type RawSlipFields } from "./raw.js"
 import type { SlipFields } from "../types.js"
 
@@ -14,6 +15,8 @@ export type FieldExtractor = {
   /** Stable identity for caches; falls back to `name` when omitted. */
   readonly cacheKey?: string
   extract(input: FieldExtractionInput): Promise<{ fields: RawSlipFields } | { error: EngineError }>
+  /** Optional probe used by health-aware callers. */
+  check?(): Promise<EngineHealth>
 }
 
 export type OpenAiFieldExtractorOptions = {
@@ -23,6 +26,10 @@ export type OpenAiFieldExtractorOptions = {
   timeoutMs?: number
   name?: string
   fetch?: typeof fetch
+  /** Retries after the first attempt, for timeouts, 5xx and 429. Defaults to 2. */
+  maxRetries?: number
+  /** Base backoff between retries. Defaults to 200ms. */
+  retryDelayMs?: number
 }
 
 const FIELD_KEYS = [
@@ -36,8 +43,8 @@ const FIELD_KEYS = [
   "fee",
 ] as const
 
-type ChatResponse = {
-  choices?: { message?: { content?: unknown } }[]
+type ModelsResponse = {
+  data?: { id?: unknown }[]
 }
 
 /** A slip reference is printable ASCII with separators, never Thai prose. */
@@ -148,66 +155,66 @@ export function createOpenAiFieldExtractor(
   const baseUrl = (options.baseUrl ?? "http://localhost:8000/v1").replace(/\/+$/, "")
   const model = options.model ?? "typhoon-ocr"
   const timeoutMs = options.timeoutMs ?? 60_000
-  const doFetch = options.fetch ?? fetch
   const name = options.name ?? `${model}-fields`
 
   return {
     name,
     cacheKey: `${baseUrl}|${model}|${name}`,
     async extract(input) {
-      let response: Response
+      const outcome = await requestChatCompletion({
+        baseUrl,
+        timeoutMs,
+        body: {
+          model,
+          temperature: 0,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: buildExtractionPrompt(input.missing, input.allFields) },
+            { role: "user", content: input.text },
+          ],
+        },
+        ...(options.apiKey ? { apiKey: options.apiKey } : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+        ...(options.maxRetries !== undefined ? { maxRetries: options.maxRetries } : {}),
+        ...(options.retryDelayMs !== undefined ? { retryDelayMs: options.retryDelayMs } : {}),
+        label: "field extractor",
+      })
+
+      if ("error" in outcome) return { error: outcome.error }
+
+      const fields = parseJson(outcome.content)
+      if (!fields) {
+        return {
+          error: { kind: "bad-response", message: "field extractor did not return a JSON object" },
+        }
+      }
+
+      return { fields }
+    },
+    async check(): Promise<EngineHealth> {
       try {
-        response = await doFetch(`${baseUrl}/chat/completions`, {
-          method: "POST",
+        const response = await (options.fetch ?? fetch)(`${baseUrl}/models`, {
+          method: "GET",
           headers: {
             "content-type": "application/json",
             ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
           },
-          body: JSON.stringify({
-            model,
-            temperature: 0,
-            response_format: { type: "json_object" },
-            messages: [
-              { role: "system", content: buildExtractionPrompt(input.missing, input.allFields) },
-              { role: "user", content: input.text },
-            ],
-          }),
           signal: AbortSignal.timeout(timeoutMs),
         })
-      } catch (error) {
-        const aborted = error instanceof Error && error.name === "TimeoutError"
-        return {
-          error: {
-            kind: aborted ? "timeout" : "unavailable",
-            message: aborted
-              ? `field extractor did not answer within ${timeoutMs}ms`
-              : `field extractor unreachable: ${error instanceof Error ? error.message : String(error)}`,
-          },
+        if (!response.ok) return { ok: false }
+
+        let body: ModelsResponse
+        try {
+          body = (await response.json()) as ModelsResponse
+        } catch {
+          return { ok: false }
         }
-      }
 
-      if (!response.ok) {
-        return { error: { kind: "unavailable", message: `field extractor answered ${response.status}` } }
-      }
-
-      let body: ChatResponse
-      try {
-        body = (await response.json()) as ChatResponse
+        const modelName = body.data?.[0]?.id
+        return typeof modelName === "string" ? { ok: true, model: modelName } : { ok: true }
       } catch {
-        return { error: { kind: "bad-response", message: "field extractor response was not JSON" } }
+        return { ok: false }
       }
-
-      const content = body.choices?.[0]?.message?.content
-      if (typeof content !== "string") {
-        return { error: { kind: "bad-response", message: "field extractor response had no text" } }
-      }
-
-      const fields = parseJson(content)
-      if (!fields) {
-        return { error: { kind: "bad-response", message: "field extractor did not return a JSON object" } }
-      }
-
-      return { fields }
     },
   }
 }

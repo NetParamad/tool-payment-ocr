@@ -24,10 +24,11 @@ export async function prepareForEngine(bytes: Buffer): Promise<PreparedImage> {
   if (longest >= MIN_LONG_SIDE && longest <= MAX_LONG_SIDE) return { bytes, mimeType }
 
   const target = longest < MIN_LONG_SIDE ? MIN_LONG_SIDE : MAX_LONG_SIDE
-  const scale = target / longest
+  // Fit inside a square so EXIF rotation can swap width and height without
+  // changing the aspect ratio or distorting the image.
   const resized = await image
     .rotate()
-    .resize({ width: Math.round(width * scale), height: Math.round(height * scale) })
+    .resize({ width: target, height: target, fit: "inside", withoutEnlargement: false })
     .png()
     .toBuffer()
 

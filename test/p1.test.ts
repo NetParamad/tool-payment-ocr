@@ -141,6 +141,19 @@ describe("image preprocessing for the engine", () => {
 
     expect(result.bytes).toBe(bytes)
   })
+
+  it("keeps the aspect ratio of a portrait image when upscaling", async () => {
+    const portrait = await sharp({
+      create: { width: 300, height: 600, channels: 3, background: "#fff" },
+    })
+      .png()
+      .toBuffer()
+
+    const size = await sizeOf((await prepareForEngine(portrait)).bytes)
+
+    expect(size.width).toBe(800)
+    expect(size.height).toBe(1600)
+  })
 })
 
 describe("opt-in reading cache", () => {

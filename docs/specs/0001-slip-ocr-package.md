@@ -89,7 +89,7 @@ The QR printed on a Thai slip is a Slip Verify mini-QR, not a payment QR: root t
 
 ### Batch and service
 
-`readSlips` keeps a bounded number of readings in flight and returns results in input order; a failure in one slot never rejects the batch. The HTTP service is the same behaviour behind `node:http`, shipped as a second entry of the same package plus a `slip-ocr-serve` bin, so there is one artifact to publish. Malformed requests get an error status; an unreadable slip is a 200 with a flagged reading. The service also answers `GET /health` for liveness and enforces a body size limit so an unbounded upload cannot exhaust memory.
+`readSlips` keeps a bounded number of readings in flight and returns results in input order; a failure in one slot never rejects the batch. The HTTP service is the same behaviour behind `node:http`, shipped as a second entry of the same package plus a `tool-payment-ocr-serve` bin, so there is one artifact to publish. Malformed requests get an error status; an unreadable slip is a 200 with a flagged reading. The service also answers `GET /health` for liveness and enforces a body size limit so an unbounded upload cannot exhaust memory.
 
 ### Fixture corpus
 

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { createSlipServer } from "./http.js"
 import { typhoonEngine } from "./engine/openai-compatible.js"
 import { typhoonFieldExtractor } from "./extract/llm.js"
@@ -20,5 +21,5 @@ const fieldExtractor = typhoonFieldExtractor({ baseUrl, ...(apiKey ? { apiKey } 
 const server = createSlipServer({ engine, fieldExtractor })
 
 server.listen(port, () => {
-  console.error(`slip-ocr listening on http://localhost:${port}`)
+  console.error(`tool-payment-ocr listening on http://localhost:${port}`)
 })

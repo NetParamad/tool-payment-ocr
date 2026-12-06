@@ -1,13 +1,13 @@
 [EN](README.md) | [TH](README.th.md)
 
-<h1 align="center">slip-ocr</h1>
+<h1 align="center">tool-payment-ocr</h1>
 
 <p align="center">
   Read a Thai payment slip from an image and get back the fields, each tagged with how much you should trust it.
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/slip-ocr"><strong>npmjs.com/package/slip-ocr</strong></a>
+  <a href="https://www.npmjs.com/package/tool-payment-ocr"><strong>npmjs.com/package/tool-payment-ocr</strong></a>
 </p>
 
 <p align="center">
@@ -26,12 +26,12 @@
 
 ## Overview
 
-`slip-ocr` reads the QR on a Thai payment slip first — no model, no network — and uses OCR only for the fields the QR does not carry. The QR printed on a slip is a **Slip Verify mini-QR**: it holds the sending bank and the transaction reference, and nothing about the amount, names or time. Everything else has to come from the printed text.
+`tool-payment-ocr` reads the QR on a Thai payment slip first — no model, no network — and uses OCR only for the fields the QR does not carry. The QR printed on a slip is a **Slip Verify mini-QR**: it holds the sending bank and the transaction reference, and nothing about the amount, names or time. Everything else has to come from the printed text.
 
 Every reading carries a per-field confidence, a list of warnings, and one `needsReview` flag, so a caller can branch on trust without inventing thresholds.
 
 ```ts
-import { readSlip, typhoonEngine } from 'slip-ocr'
+import { readSlip, typhoonEngine } from 'tool-payment-ocr'
 
 const reading = await readSlip(pngBuffer, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
@@ -46,7 +46,7 @@ reading.needsReview           // false
 
 - Author: Paramad Choocherdrattana (NetParamad)
 - GitHub: <https://github.com/NetParamad/tool-payment-ocr>
-- npm: <https://www.npmjs.com/package/slip-ocr>
+- npm: <https://www.npmjs.com/package/tool-payment-ocr>
 
 ## Features
 
@@ -65,7 +65,7 @@ reading.needsReview           // false
 ## Install
 
 ```bash
-npm install slip-ocr
+npm install tool-payment-ocr
 ```
 
 Requires Node.js 20+ (`sharp` is a native dependency).
@@ -75,7 +75,7 @@ Requires Node.js 20+ (`sharp` is a native dependency).
 ### Read a slip image
 
 ```ts
-import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'slip-ocr'
+import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'tool-payment-ocr'
 
 const reading = await readSlip(imageBuffer, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
@@ -94,18 +94,18 @@ Omitting `engine` is valid: the reading then contains only what the QR carries, 
 ### Read a QR payload scanned elsewhere
 
 ```ts
-import { readSlipQr } from 'slip-ocr'
+import { readSlipQr } from 'tool-payment-ocr'
 
 const reading = readSlipQr(payloadFromScanner) // synchronous
 ```
 
 ### Work with tool-promptpay
 
-`slip-ocr` uses `tool-promptpay` as the single source of TLV, CRC and payment-QR parsing. Pass a payload string or the object its `parse()` returns.
+`tool-payment-ocr` uses `tool-promptpay` as the single source of TLV, CRC and payment-QR parsing. Pass a payload string or the object its `parse()` returns.
 
 ```ts
 import { generate, parse } from 'tool-promptpay'
-import { readSlipQr } from 'slip-ocr'
+import { readSlipQr } from 'tool-payment-ocr'
 
 const payload = generate({
   billerId: '1234567890123',
@@ -121,7 +121,7 @@ readSlipQr(parse(payload)).fields?.refNo // 'INV001' — same reading, same fing
 ### Read many slips
 
 ```ts
-import { readSlips } from 'slip-ocr'
+import { readSlips } from 'tool-payment-ocr'
 
 const readings = await readSlips(buffers, { engine, concurrency: 4 })
 // one reading per input, in input order; one bad file costs one slot, not the batch
@@ -130,7 +130,7 @@ const readings = await readSlips(buffers, { engine, concurrency: 4 })
 ### Run the HTTP service
 
 ```bash
-OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 slip-ocr-serve
+OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
 ```
 
 | Route | Body | Response |
@@ -228,7 +228,7 @@ type Engine = {
 `EngineResult` is `{ text: string }` or `{ error: { kind: 'unavailable' | 'bad-response'; message: string } }`. An adapter may also throw — the reading turns that into `engine-unavailable`.
 
 ```ts
-import type { Engine } from 'slip-ocr'
+import type { Engine } from 'tool-payment-ocr'
 
 const myEngine: Engine = {
   name: 'my-ocr',
@@ -319,7 +319,7 @@ src/
   read-slip.ts              orchestration: QR → engine → merge → policy
   batch.ts                  bounded-concurrency batch read
   http.ts                   node:http service
-  serve.ts                  slip-ocr-serve bin
+  serve.ts                  tool-payment-ocr-serve bin
   types.ts                  SlipReading, SlipFields, WarningCode
   fingerprint.ts            sha256 identity for dedupe
   banks.ts                  BOT bank codes and printed bank names

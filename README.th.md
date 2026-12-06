@@ -1,13 +1,13 @@
 [EN](README.md) | [TH](README.th.md)
 
-<h1 align="center">slip-ocr</h1>
+<h1 align="center">tool-payment-ocr</h1>
 
 <p align="center">
   อ่านสลิปโอนเงินไทยจากภาพ แล้วคืนค่าที่สกัดได้พร้อมบอกว่าค่าไหนเชื่อได้แค่ไหน
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/slip-ocr"><strong>npmjs.com/package/slip-ocr</strong></a>
+  <a href="https://www.npmjs.com/package/tool-payment-ocr"><strong>npmjs.com/package/tool-payment-ocr</strong></a>
 </p>
 
 <p align="center">
@@ -26,12 +26,12 @@
 
 ## ภาพรวม
 
-`slip-ocr` อ่าน QR บนสลิปโอนเงินไทยก่อนเสมอ — ไม่ต้องใช้ model ไม่ต้องต่อเน็ต — แล้วใช้ OCR เฉพาะ Field ที่ QR ไม่มี QR บนสลิปเป็น **Slip Verify mini-QR** ที่เก็บแค่ธนาคารผู้ส่งกับเลขที่รายการ ไม่มีจำนวนเงิน ไม่มีชื่อ และไม่มีเวลา ส่วนที่เหลือต้องมาจากข้อความที่พิมพ์บนสลิป
+`tool-payment-ocr` อ่าน QR บนสลิปโอนเงินไทยก่อนเสมอ — ไม่ต้องใช้ model ไม่ต้องต่อเน็ต — แล้วใช้ OCR เฉพาะ Field ที่ QR ไม่มี QR บนสลิปเป็น **Slip Verify mini-QR** ที่เก็บแค่ธนาคารผู้ส่งกับเลขที่รายการ ไม่มีจำนวนเงิน ไม่มีชื่อ และไม่มีเวลา ส่วนที่เหลือต้องมาจากข้อความที่พิมพ์บนสลิป
 
 ทุก Reading มีความเชื่อมั่นราย Field, warning และ `needsReview` ตัวเดียว ผู้เรียกจึงตัดสินใจได้โดยไม่ต้องตั้ง threshold เอง
 
 ```ts
-import { readSlip, typhoonEngine } from 'slip-ocr'
+import { readSlip, typhoonEngine } from 'tool-payment-ocr'
 
 const reading = await readSlip(pngBuffer, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
@@ -46,7 +46,7 @@ reading.needsReview           // false
 
 - Author: Paramad Choocherdrattana (NetParamad)
 - GitHub: <https://github.com/NetParamad/tool-payment-ocr>
-- npm: <https://www.npmjs.com/package/slip-ocr>
+- npm: <https://www.npmjs.com/package/tool-payment-ocr>
 
 ## จุดเด่น
 
@@ -65,7 +65,7 @@ reading.needsReview           // false
 ## ติดตั้ง
 
 ```bash
-npm install slip-ocr
+npm install tool-payment-ocr
 ```
 
 ต้องใช้ Node.js 20 ขึ้นไป (`sharp` เป็น native dependency)
@@ -75,7 +75,7 @@ npm install slip-ocr
 ### อ่านสลิปจากภาพ
 
 ```ts
-import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'slip-ocr'
+import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'tool-payment-ocr'
 
 const reading = await readSlip(imageBuffer, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
@@ -94,18 +94,18 @@ if (reading.needsReview) {
 ### อ่าน QR ที่สแกนมาจากที่อื่น
 
 ```ts
-import { readSlipQr } from 'slip-ocr'
+import { readSlipQr } from 'tool-payment-ocr'
 
 const reading = readSlipQr(payloadFromScanner) // synchronous
 ```
 
 ### ใช้ร่วมกับ tool-promptpay
 
-`slip-ocr` ใช้ `tool-promptpay` เป็นแหล่งเดียวของ TLV, CRC และการอ่าน payment QR ส่ง payload string หรือ object ที่ `parse()` คืนมาก็ได้
+`tool-payment-ocr` ใช้ `tool-promptpay` เป็นแหล่งเดียวของ TLV, CRC และการอ่าน payment QR ส่ง payload string หรือ object ที่ `parse()` คืนมาก็ได้
 
 ```ts
 import { generate, parse } from 'tool-promptpay'
-import { readSlipQr } from 'slip-ocr'
+import { readSlipQr } from 'tool-payment-ocr'
 
 const payload = generate({
   billerId: '1234567890123',
@@ -121,7 +121,7 @@ readSlipQr(parse(payload)).fields?.refNo // 'INV001' — Reading เดียว
 ### อ่านหลายสลิปพร้อมกัน
 
 ```ts
-import { readSlips } from 'slip-ocr'
+import { readSlips } from 'tool-payment-ocr'
 
 const readings = await readSlips(buffers, { engine, concurrency: 4 })
 // หนึ่ง Reading ต่อหนึ่ง input เรียงตาม input ไฟล์เสีย 1 ไฟล์เสีย 1 slot ไม่ล้มทั้ง batch
@@ -130,7 +130,7 @@ const readings = await readSlips(buffers, { engine, concurrency: 4 })
 ### รัน HTTP service
 
 ```bash
-OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 slip-ocr-serve
+OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
 ```
 
 | Route | Body | Response |
@@ -228,7 +228,7 @@ type Engine = {
 `EngineResult` คือ `{ text: string }` หรือ `{ error: { kind: 'unavailable' | 'bad-response'; message: string } }` adapter โยน error ได้ด้วย — Reading จะแปลงเป็น `engine-unavailable`
 
 ```ts
-import type { Engine } from 'slip-ocr'
+import type { Engine } from 'tool-payment-ocr'
 
 const myEngine: Engine = {
   name: 'my-ocr',
@@ -319,7 +319,7 @@ src/
   read-slip.ts              orchestration: QR → engine → merge → policy
   batch.ts                  batch read แบบจำกัด concurrency
   http.ts                   node:http service
-  serve.ts                  bin slip-ocr-serve
+  serve.ts                  bin tool-payment-ocr-serve
   types.ts                  SlipReading, SlipFields, WarningCode
   fingerprint.ts            sha256 identity สำหรับ dedupe
   banks.ts                  รหัสธนาคาร ธปท. และชื่อธนาคารบนสลิป

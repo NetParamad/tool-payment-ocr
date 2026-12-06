@@ -15,4 +15,4 @@
 
 **Evidence:** `test/batch.test.ts` and `test/http.test.ts`, including a peak-in-flight assertion that 2 stays at 2 and 1 stays at 1. `pnpm check` → 78 passing.
 
-**Note:** the service ships as the `slip-ocr/service` entry plus a `slip-ocr-serve` bin, so there is one package to publish. It uses `node:http` only, with no web framework.
+**Note:** the service ships as the `slip-ocr/service` entry plus a `tool-payment-ocr-serve` bin, so there is one package to publish. It uses `node:http` only, with no web framework.

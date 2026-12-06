@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- The CLI now detects its entry point through the npm bin symlink, so
+  `tool-payment-ocr read ...` and `npx tool-payment-ocr` run instead of exiting
+  silently with status 0.
+
 ## 0.2.0
 
 ### Added

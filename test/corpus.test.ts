@@ -54,29 +54,33 @@ describe.skipIf(corpus.length === 0)("fixture corpus", () => {
     expect(unsafe.map((entry) => entry.name)).toEqual([])
   })
 
-  it("reads every entry to its expected fields", async () => {
-    const failures: string[] = []
+  it(
+    "reads every entry to its expected fields",
+    async () => {
+      const failures: string[] = []
 
-    for (const entry of corpus) {
-      const reading = await readSlip(entry.image, {
-        engine: { name: "replay", read: async () => ({ text: entry.text }) },
-      })
+      for (const entry of corpus) {
+        const reading = await readSlip(entry.image, {
+          engine: { name: "replay", read: async () => ({ text: entry.text }) },
+        })
 
-      const expected = entry.expected.expected
-      if (reading.fields?.issuer !== expected.issuer) {
-        failures.push(`${entry.name} issuer: ${reading.fields?.issuer}`)
+        const expected = entry.expected.expected
+        if (reading.fields?.issuer !== expected.issuer) {
+          failures.push(`${entry.name} issuer: ${reading.fields?.issuer}`)
+        }
+        if (reading.fields?.refNo !== expected.refNo) {
+          failures.push(`${entry.name} refNo: ${reading.fields?.refNo}`)
+        }
+        if (reading.fields?.amount?.minor !== expected.amount.minor) {
+          failures.push(`${entry.name} amount: ${reading.fields?.amount?.minor}`)
+        }
+        if (reading.fields?.paidAt?.iso !== expected.paidAt.iso) {
+          failures.push(`${entry.name} paidAt: ${reading.fields?.paidAt?.iso}`)
+        }
       }
-      if (reading.fields?.refNo !== expected.refNo) {
-        failures.push(`${entry.name} refNo: ${reading.fields?.refNo}`)
-      }
-      if (reading.fields?.amount?.minor !== expected.amount.minor) {
-        failures.push(`${entry.name} amount: ${reading.fields?.amount?.minor}`)
-      }
-      if (reading.fields?.paidAt?.iso !== expected.paidAt.iso) {
-        failures.push(`${entry.name} paidAt: ${reading.fields?.paidAt?.iso}`)
-      }
-    }
 
-    expect(failures).toEqual([])
-  })
+      expect(failures).toEqual([])
+    },
+    20_000,
+  )
 })

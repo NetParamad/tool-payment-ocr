@@ -1,11 +1,12 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import sharp from "sharp"
 import { afterAll, describe, expect, it } from "vitest"
-import { parseCliArgs, runCli, type CliIo } from "../src/cli.js"
+import { isMainModule, parseCliArgs, runCli, type CliIo } from "../src/cli.js"
 
 function captureIo(): CliIo & { outText: () => string; errText: () => string } {
   let out = ""
@@ -87,6 +88,24 @@ describe("parseCliArgs", () => {
     expect(() => parseCliArgs(["read", "slip.png", "--timeout", "soon"])).toThrow(
       /positive number/,
     )
+  })
+})
+
+describe("isMainModule", () => {
+  it("recognises the entry point through the npm bin symlink", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tool-payment-ocr-main-"))
+    const real = join(dir, "cli.js")
+    const link = join(dir, "tool-payment-ocr")
+
+    await writeFile(real, "")
+    await symlink(real, link)
+
+    try {
+      expect(isMainModule(link, pathToFileURL(real).href)).toBe(true)
+      expect(isMainModule(join(dir, "other.js"), pathToFileURL(real).href)).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 

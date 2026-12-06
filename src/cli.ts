@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import { createOpenAiFieldExtractor } from "./extract/llm.js"
 import {
   createEngineForConfig,
@@ -176,7 +177,20 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
   return 0
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/**
+ * True when this module is the process entry point. `realpath` is required:
+ * npm's bin is a symlink, so the invoked path and `import.meta.url` differ.
+ */
+export function isMainModule(entry: string | undefined, moduleUrl: string): boolean {
+  if (!entry) return false
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(moduleUrl))
+  } catch {
+    return false
+  }
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
   runCli(process.argv.slice(2))
     .then((code) => {
       process.exitCode = code

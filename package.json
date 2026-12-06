@@ -38,9 +38,20 @@
     "slip",
     "ocr",
     "payment",
-    "qr"
+    "qr",
+    "promptpay",
+    "emvco"
   ],
+  "author": "netparamad",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/netparamad/tool-payment-ocr.git"
+  },
+  "homepage": "https://github.com/netparamad/tool-payment-ocr#readme",
+  "bugs": {
+    "url": "https://github.com/netparamad/tool-payment-ocr/issues"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",

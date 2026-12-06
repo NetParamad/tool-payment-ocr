@@ -51,7 +51,7 @@ reading.needsReview           // false
 ## จุดเด่น
 
 - **QR ก่อนเสมอ** — QR ที่อ่านได้ให้ Issuer และ Ref No ที่ความเชื่อมั่น 0.99 โดยไม่ต้องมี Engine และไม่แตะเครือข่าย
-- **เปลี่ยน Engine ได้** — Typhoon OCR คือ implementation ที่ ship มาผ่าน endpoint แบบ OpenAI-compatible adapter ใดก็ได้ที่ผ่าน contract suite ทำงานเหมือนกัน
+- **เปลี่ยน Engine ได้** — ใช้ endpoint แบบ OpenAI-compatible ได้ทุกตัว; Typhoon OCR เป็นเป้าหมาย self-host ค่าเริ่มต้น และทุก adapter ต้องผ่าน contract suite
 - **AI model preset** — OpenAI, Anthropic, Gemini, OpenRouter และ local อย่าง Ollama, vLLM, LM Studio, llama.cpp ผ่าน adapter เดียว พร้อม retry และ health probe `/models`
 - **AI ตรวจไขว้** — เปิด opt-in ให้ extractor อ่านทุก Field โดย parser ยังชนะ และความขัดกันกลายเป็น `parser-extractor-mismatch`
 - **สกัดแบบผสม** — parser ที่ดู label จัดการ layout ปกติได้ฟรีก่อน ส่วน call ที่สองแบบ JSON schema วิ่งเฉพาะ Field ที่ parse ไม่เจอหรืออ่านได้ไม่มั่นใจ และห้ามทับค่าที่ parse ได้
@@ -228,6 +228,32 @@ type ReadSlipOptions = {
 
 อ่านแบบ batch `concurrency` เริ่มต้น 4 และไม่ต่ำกว่า 1 ผลเรียงตาม input error ที่โยนใน slot หนึ่งกลายเป็น Reading `internal-error` ไม่ทำให้ batch reject
 
+### `readPdf(input, options): Promise<SlipReading[]>`
+
+อ่าน PDF หลายหน้าเป็นหนึ่ง Reading ต่อหน้า โดยให้ caller ใส่ตัว render — package ไม่แบก native PDF dependency
+
+```ts
+const readings = await readPdf(pdfBuffer, {
+  maxPages: 20,
+  renderPage: async (pdf, page) => {
+    const bytes = await myRasterizer(pdf, page) // Buffer หรือ null เมื่อเลยหน้าสุดท้าย
+    return bytes ? { bytes, mimeType: 'image/png' } : null
+  },
+})
+```
+
+### Export เรื่อง provider
+
+`PROVIDERS` เก็บ preset ทั้งหมด `createEngineForConfig` สร้าง Engine จาก `{ provider, baseUrl?, model?, apiKey?, timeoutMs? }` และ `resolveEngineOptions` คืน option ชุดเดียวกันสำหรับ field extractor
+
+| Export | หน้าที่ |
+| --- | --- |
+| `PROVIDERS` | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, LM Studio, llama.cpp |
+| `resolveProvider(id)` | preset หนึ่งตัว หรือ error ที่บอก id ที่รู้จัก |
+| `resolveEngineOptions(config)` | preset + override เป็น option ของ adapter |
+| `createEngineForConfig(config)` | เหมือนกัน แต่คืนเป็น `Engine` พร้อมใช้ |
+| `resolveRuntimeConfig(flags?, env?)` | flag ทับ `OCR_*` รวม key ของ provider เอง |
+
 ### `SlipReading`
 
 ```ts
@@ -247,6 +273,13 @@ type SlipReading = {
   needsReview: boolean
   fingerprint: string | null
   source: { qr: 'read' | 'absent' | 'unreadable'; engine: string | null }
+  transcript?: string   // เฉพาะเมื่อ includeTranscript
+  timings?: {           // เฉพาะเมื่อ includeTimings
+    qrMs: number
+    engineMs: number | null
+    extractorMs: number | null
+    totalMs: number
+  }
 }
 ```
 
@@ -266,6 +299,8 @@ type SlipReading = {
 | `missing-field` | ไม่พบ Field ที่จำเป็น |
 | `issuer-unknown` | รหัสธนาคารผู้ส่งไม่อยู่ในตาราง |
 | `unparsed-date` | สลิปมีวันที่แต่ parser อ่านไม่ได้ |
+| `extraction-rejected` | extractor คืนค่าที่ไม่ผ่าน validation จึงถูกทิ้ง |
+| `parser-extractor-mismatch` | parser กับ extractor ให้ค่าต่างกัน เก็บค่าจาก parser |
 | `invalid-image` | ไฟล์ไม่ใช่ภาพที่ถอดได้ |
 | `internal-error` | ความผิดพลาดที่ไม่คาดคิดระหว่างอ่านสลิปหนึ่งใบใน batch |
 
@@ -276,21 +311,29 @@ type SlipReading = {
 | Field จาก QR | `0.99` |
 | Field จาก QR ที่ CRC ผิด | `0.5` |
 | Parse ข้อความจาก Engine | `0.8` |
+| วันที่ลอย ๆ (`standaloneDate`) | `0.7` |
 | สกัดจาก call ที่สอง | `0.6` |
+| เดา layout ธนาคาร (`bankLayouts`) | `0.6` |
 | `confidenceThreshold` เริ่มต้น | `0.7` |
 
-Field ที่จำเป็นหาย, Field ที่จำเป็นต่ำกว่า threshold, `qr-crc-invalid`, `qr-unrecognized` หรือ `qr-engine-mismatch` ทำให้ `needsReview: true` เสมอ
+Field ที่จำเป็นหาย, Field ที่จำเป็นต่ำกว่า threshold, `qr-crc-invalid`, `qr-unrecognized`, `qr-engine-mismatch`, `extraction-rejected` หรือ `parser-extractor-mismatch` ทำให้ `needsReview: true` เสมอ
 
 ### `Engine`
 
 ```ts
 type Engine = {
   name: string
+  cacheKey?: string // identity สำหรับ cache; ถ้าไม่ใส่ใช้ name
   read(input: { bytes: Uint8Array; mimeType: string }): Promise<EngineResult>
+  check?(): Promise<{ ok: boolean; model?: string }>
 }
+
+type EngineResult =
+  | { text: string }
+  | { error: { kind: 'unavailable' | 'timeout' | 'bad-response'; message: string } }
 ```
 
-`EngineResult` คือ `{ text: string }` หรือ `{ error: { kind: 'unavailable' | 'bad-response'; message: string } }` adapter โยน error ได้ด้วย — Reading จะแปลงเป็น `engine-unavailable`
+`EngineResult` คืน error เป็นค่า; adapter โยน error ได้ด้วย — Reading จะแปลงเป็น `engine-unavailable` ส่วน `check` เป็น optional และใช้โดย `/health` ของ HTTP
 
 ```ts
 import type { Engine } from 'tool-payment-ocr'
@@ -300,10 +343,13 @@ const myEngine: Engine = {
   async read({ bytes, mimeType }) {
     return { text: '...' }
   },
+  async check() {
+    return { ok: true, model: 'my-ocr-1' }
+  },
 }
 ```
 
-ทุก adapter ต้องผ่าน `test/contract/engine-contract.ts`
+ทุก adapter ต้องผ่าน `test/contract/engine-contract.ts` request จะ retry timeout, 5xx และ 429 (เคารพ `Retry-After`) ส่วน 4xx คืนทันที
 
 ### `typhoonEngine(options?)` / `createOpenAiCompatibleEngine(options?)`
 
@@ -316,6 +362,8 @@ const myEngine: Engine = {
 | `name` | ชื่อ model |
 | `prompt` | transcription prompt |
 | `fetch` | global `fetch` |
+| `maxRetries` | `2` (timeout, 5xx และ 429) |
+| `retryDelayMs` | `200` เพิ่มเป็นสองเท่าทุกครั้งที่ retry |
 
 Self-host ด้วย vLLM:
 
@@ -327,7 +375,7 @@ vllm serve typhoon-ai/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8
 
 ### `typhoonFieldExtractor(options?)` / `createOpenAiFieldExtractor(options?)`
 
-Option ชุดเดียวกับ Engine รัน call ที่สองแบบ schema-constrained เพื่อเติม Field ที่ parse ไม่เจอ
+Option ชุดเดียวกับ Engine รัน call ที่สองแบบ schema-constrained เพื่อเติม Field ที่ parse ไม่เจอ ใช้ path retry เดียวกับ Engine และมี `check()` ผ่าน `/models`
 
 ### HTTP exports
 
@@ -337,9 +385,13 @@ Option ชุดเดียวกับ Engine รัน call ที่สอ�
 type SlipServerOptions = {
   engine?: Engine
   fieldExtractor?: FieldExtractor
-  confidenceThreshold?: number
+  confidenceThreshold?: number | Partial<Record<keyof SlipFields, number>>
   concurrency?: number
+  aiFields?: boolean // ตรวจไขว้ทุก Field, parser ชนะ
   maxBodyBytes?: number // default: 10 MiB
+  cors?: boolean // default: true
+  corsOrigin?: string // default: "*"
+  authToken?: string // ต้องส่ง Authorization: Bearer
 }
 ```
 
@@ -372,7 +424,7 @@ type SlipServerOptions = {
 | Runtime deps | [`sharp`](https://sharp.pixelplumbing.com), [`jsqr`](https://www.npmjs.com/package/jsqr), [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay) |
 | Build | `tsc` — ESM พร้อม `.d.ts` |
 | Tests | [Vitest](https://vitest.dev) |
-| OCR | [Typhoon OCR](https://opentyphoon.ai) ผ่าน endpoint แบบ OpenAI-compatible |
+| OCR | OpenAI-compatible vision model (Typhoon, OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, LM Studio, llama.cpp) |
 | มาตรฐาน | Thai Slip Verify mini-QR + EMVCo PromptPay QR |
 | Runtime | Node.js 20+ |
 
@@ -383,11 +435,15 @@ src/
   index.ts                  public exports
   read-slip.ts              orchestration: QR → engine → merge → policy
   batch.ts                  batch read แบบจำกัด concurrency
+  pdf.ts                    PDF หลายหน้าผ่าน renderer ที่ caller ให้มา
   http.ts                   node:http service
   serve.ts                  bin tool-payment-ocr-serve
+  cli.ts                    bin tool-payment-ocr
+  providers.ts              preset provider/local และ config resolution
   types.ts                  SlipReading, SlipFields, WarningCode
   fingerprint.ts            sha256 identity สำหรับ dedupe
   banks.ts                  รหัสธนาคาร ธปท. และชื่อธนาคารบนสลิป
+  layouts/                  heuristic layout ธนาคาร (opt-in)
   qr/
     scan.ts                 ถอด QR ด้วย jsQR แยก absent กับ unreadable
     slip-verify.ts          envelope ของสลิป (นอก EMVCo)
@@ -398,12 +454,17 @@ src/
     llm.ts                  call ที่สองแบบ schema-constrained
     raw.ts                  แปลงค่าดิบเป็น Field
   normalize/                เงิน (สตางค์), วันที่ไทย, เลขไทย
-  image/                    ตรวจ mime, แปลงพิกเซล
-  engine/                   Engine seam, adapter แบบ OpenAI-compatible
+  image/                    ตรวจ mime, แปลงพิกเซล, preprocess ให้ engine
+  engine/                   Engine seam, shared chat retry, adapter แบบ OpenAI-compatible
 test/
   read-slip.test.ts         เส้นทาง QR อย่างเดียว
-  engine.test.ts            adapter + contract suite
+  engine.test.ts            adapter + contract suite + retry/health
   extract.test.ts           parse, skip, fill, failure
+  ai-fields.test.ts         ตรวจไขว้ทุก Field, parser ชนะ
+  cli.test.ts               parse args และ endpoint จริง
+  p1.test.ts                standalone date, bank layout, threshold, cache
+  pdf.test.ts               renderer seam ของ PDF
+  providers.test.ts         preset และ env resolution
   merge.test.ts             QR/engine ตรงกันและขัดกัน
   policy.test.ts            confidence และ needsReview
   promptpay.test.ts         interop กับ tool-promptpay
@@ -460,6 +521,9 @@ SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus
 - `typhoon-ocr1.5-2b` ใช้ VRAM ประมาณ 4.8 GB รุ่น 3B ประมาณ 8.4 GB และรุ่น 7B 24 GB ขึ้นไป
 - จำนวนเงินที่ผิดแย่กว่าจำนวนเงินที่หาย parser จึงไม่เดาจำนวนเงินจากตัวเลขที่ไม่มี label
 - corpus ที่ bundle มาเป็น synthetic ใส่สลิปจริงที่ sanitize แล้วในโครงเดิมได้ harness จะปฏิเสธเลขยาวที่ไม่ใช่ Ref No
+- Anthropic กับ Gemini วิ่งผ่าน OpenAI-compatible layer และเป็น experimental จนกว่าจะทดสอบ vision กับ model จริง เส้นทางที่ทดสอบแล้วคือ OpenAI-compatible server ที่ self-host
+- `bankLayouts` เป็น heuristic ไม่ใช่ layout ต่อธนาคาร ถ้าชื่อผู้โจมตีผิดแย่กว่าหาย ให้ปิดไว้
+- `readPdf` ต้องมี page renderer จาก caller เพราะ `sharp` เดี่ยว ๆ rasterise PDF ไม่ได้
 - package ที่ ship เป็น ESM เท่านั้น
 
 ## License

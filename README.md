@@ -51,7 +51,7 @@ reading.needsReview           // false
 ## Features
 
 - **QR first, always** — a readable slip-verify QR yields the issuer and reference with 0.99 confidence, with no engine and no network call.
-- **Pluggable engine** — Typhoon OCR is the shipped implementation over an OpenAI-compatible endpoint; any adapter that passes the contract suite works the same.
+- **Pluggable engine** — any OpenAI-compatible vision endpoint works; Typhoon OCR is the default self-host target, and every adapter must pass the contract suite.
 - **AI model presets** — OpenAI, Anthropic, Gemini, OpenRouter and local Ollama, vLLM, LM Studio and llama.cpp, all through one adapter, with retry and a `/models` health probe.
 - **AI cross-check** — opt in and the extractor reads every field; the parser stays authoritative and a disagreement becomes `parser-extractor-mismatch`.
 - **Hybrid extraction** — a label-driven parser handles the common layout for free; a schema-constrained second call runs only for fields the parse missed or read weakly, and can never overwrite a parsed value.
@@ -228,6 +228,32 @@ Reads a QR payload without an image and without an engine. Accepts a string or a
 
 Batch read. `concurrency` defaults to 4 and is clamped to at least 1. Results stay in input order; a thrown error in one slot becomes an `internal-error` reading instead of rejecting the batch.
 
+### `readPdf(input, options): Promise<SlipReading[]>`
+
+Reads a multi-page PDF as one reading per page. Rendering is injected, so the package takes no native PDF dependency:
+
+```ts
+const readings = await readPdf(pdfBuffer, {
+  maxPages: 20,
+  renderPage: async (pdf, page) => {
+    const bytes = await myRasterizer(pdf, page) // Buffer, or null past the last page
+    return bytes ? { bytes, mimeType: 'image/png' } : null
+  },
+})
+```
+
+### Provider exports
+
+`PROVIDERS` lists the presets. `createEngineForConfig` builds an engine from `{ provider, baseUrl?, model?, apiKey?, timeoutMs? }`, and `resolveEngineOptions` returns the same resolved options for a field extractor.
+
+| Export | Purpose |
+| --- | --- |
+| `PROVIDERS` | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, LM Studio, llama.cpp |
+| `resolveProvider(id)` | One preset, or a clear error listing the known ids |
+| `resolveEngineOptions(config)` | Preset plus overrides, as adapter options |
+| `createEngineForConfig(config)` | The same thing as a ready `Engine` |
+| `resolveRuntimeConfig(flags?, env?)` | Flags over `OCR_*`, including a provider's own key variable |
+
 ### `SlipReading`
 
 ```ts
@@ -247,6 +273,13 @@ type SlipReading = {
   needsReview: boolean
   fingerprint: string | null
   source: { qr: 'read' | 'absent' | 'unreadable'; engine: string | null }
+  transcript?: string   // only with includeTranscript
+  timings?: {           // only with includeTimings
+    qrMs: number
+    engineMs: number | null
+    extractorMs: number | null
+    totalMs: number
+  }
 }
 ```
 
@@ -266,6 +299,8 @@ type SlipReading = {
 | `missing-field` | A required field is absent. |
 | `issuer-unknown` | The sending bank code is not in the table. |
 | `unparsed-date` | The slip shows a date the parser cannot read. |
+| `extraction-rejected` | The extractor returned a value that failed validation and was dropped. |
+| `parser-extractor-mismatch` | Parser and extractor disagree; the parser value is kept. |
 | `invalid-image` | The file is not an image that can be decoded. |
 | `internal-error` | An unexpected failure while reading one slip in a batch. |
 
@@ -276,21 +311,29 @@ type SlipReading = {
 | QR field | `0.99` |
 | QR field with an invalid CRC | `0.5` |
 | Deterministic parse of engine text | `0.8` |
+| Standalone date line (`standaloneDate`) | `0.7` |
 | Second-pass extraction | `0.6` |
+| Bank-layout guess (`bankLayouts`) | `0.6` |
 | `confidenceThreshold` default | `0.7` |
 
-A missing required field, a required field below the threshold, `qr-crc-invalid`, `qr-unrecognized`, or `qr-engine-mismatch` always sets `needsReview: true`.
+A missing required field, a required field below the threshold, `qr-crc-invalid`, `qr-unrecognized`, `qr-engine-mismatch`, `extraction-rejected`, or `parser-extractor-mismatch` always sets `needsReview: true`.
 
 ### `Engine`
 
 ```ts
 type Engine = {
   name: string
+  cacheKey?: string // stable cache identity; defaults to name
   read(input: { bytes: Uint8Array; mimeType: string }): Promise<EngineResult>
+  check?(): Promise<{ ok: boolean; model?: string }>
 }
+
+type EngineResult =
+  | { text: string }
+  | { error: { kind: 'unavailable' | 'timeout' | 'bad-response'; message: string } }
 ```
 
-`EngineResult` is `{ text: string }` or `{ error: { kind: 'unavailable' | 'bad-response'; message: string } }`. An adapter may also throw — the reading turns that into `engine-unavailable`.
+`EngineResult` carries an error as a value; an adapter may also throw — the reading turns that into `engine-unavailable`. `check` is optional and powers the HTTP `/health` probe.
 
 ```ts
 import type { Engine } from 'tool-payment-ocr'
@@ -300,10 +343,13 @@ const myEngine: Engine = {
   async read({ bytes, mimeType }) {
     return { text: '...' }
   },
+  async check() {
+    return { ok: true, model: 'my-ocr-1' }
+  },
 }
 ```
 
-Every adapter must pass `test/contract/engine-contract.ts`.
+Every adapter must pass `test/contract/engine-contract.ts`. Requests retry timeouts, 5xx and 429 (honouring `Retry-After`); 4xx is returned immediately.
 
 ### `typhoonEngine(options?)` / `createOpenAiCompatibleEngine(options?)`
 
@@ -316,6 +362,8 @@ Every adapter must pass `test/contract/engine-contract.ts`.
 | `name` | the model name |
 | `prompt` | transcription prompt |
 | `fetch` | global `fetch` |
+| `maxRetries` | `2` (timeouts, 5xx and 429) |
+| `retryDelayMs` | `200`, doubling per retry |
 
 Self-host it with vLLM:
 
@@ -327,7 +375,7 @@ vllm serve typhoon-ai/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8
 
 ### `typhoonFieldExtractor(options?)` / `createOpenAiFieldExtractor(options?)`
 
-Same options as the engine. Runs the schema-constrained second call that fills fields the parse missed.
+Same options as the engine. Runs the schema-constrained second call that fills fields the parse missed. It shares the engine's retry path and exposes `check()` against `/models`.
 
 ### HTTP exports
 
@@ -337,9 +385,13 @@ Same options as the engine. Runs the schema-constrained second call that fills f
 type SlipServerOptions = {
   engine?: Engine
   fieldExtractor?: FieldExtractor
-  confidenceThreshold?: number
+  confidenceThreshold?: number | Partial<Record<keyof SlipFields, number>>
   concurrency?: number
+  aiFields?: boolean // cross-check every field; parser wins
   maxBodyBytes?: number // default: 10 MiB
+  cors?: boolean // default: true
+  corsOrigin?: string // default: "*"
+  authToken?: string // require Authorization: Bearer
 }
 ```
 
@@ -372,7 +424,7 @@ Everything else — the text parser, QR envelope parser, CRC and TLV wrappers, T
 | Runtime deps | [`sharp`](https://sharp.pixelplumbing.com), [`jsqr`](https://www.npmjs.com/package/jsqr), [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay) |
 | Build | `tsc` — ESM with `.d.ts` |
 | Tests | [Vitest](https://vitest.dev) |
-| OCR | [Typhoon OCR](https://opentyphoon.ai) over an OpenAI-compatible endpoint |
+| OCR | OpenAI-compatible vision model (Typhoon, OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, LM Studio, llama.cpp) |
 | Standard | Thai Slip Verify mini-QR + EMVCo PromptPay QR |
 | Runtime | Node.js 20+ |
 
@@ -383,11 +435,15 @@ src/
   index.ts                  public exports
   read-slip.ts              orchestration: QR → engine → merge → policy
   batch.ts                  bounded-concurrency batch read
+  pdf.ts                    multi-page PDF via an injected renderer
   http.ts                   node:http service
   serve.ts                  tool-payment-ocr-serve bin
+  cli.ts                    tool-payment-ocr bin
+  providers.ts              provider/local presets and config resolution
   types.ts                  SlipReading, SlipFields, WarningCode
   fingerprint.ts            sha256 identity for dedupe
   banks.ts                  BOT bank codes and printed bank names
+  layouts/                  opt-in bank layout heuristics
   qr/
     scan.ts                 jsQR decoding with absent/unreadable distinction
     slip-verify.ts          slip-verify envelope (outside EMVCo)
@@ -398,12 +454,17 @@ src/
     llm.ts                  schema-constrained second call
     raw.ts                  normalise raw values into fields
   normalize/                money (satang), Thai dates, Thai digits
-  image/                    mime sniffing, pixel decoding
-  engine/                   Engine seam, OpenAI-compatible adapter
+  image/                    mime sniffing, pixels, engine preprocessing
+  engine/                   Engine seam, shared chat retry, OpenAI-compatible adapter
 test/
   read-slip.test.ts         QR-only paths
-  engine.test.ts            adapter + contract suite
+  engine.test.ts            adapter + contract suite + retry/health
   extract.test.ts           parse, skip, fill, failure
+  ai-fields.test.ts         every-field cross-check, parser wins
+  cli.test.ts               arg parsing and a real endpoint
+  p1.test.ts                standalone date, bank layouts, thresholds, cache
+  pdf.test.ts               multi-page renderer seam
+  providers.test.ts         presets and env resolution
   merge.test.ts             QR/engine agreement and conflict
   policy.test.ts            confidence and needsReview
   promptpay.test.ts         interop with tool-promptpay
@@ -460,6 +521,9 @@ SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus
 - `typhoon-ocr1.5-2b` needs roughly 4.8 GB VRAM. The 3B variant needs about 8.4 GB, and the 7B variant 24 GB or more.
 - A wrong amount is worse than a missing one: the parser never guesses an amount from an unlabelled number.
 - The bundled corpus is synthetic. Drop sanitized real slips into the same layout; the harness rejects any long number that is not the reference.
+- Anthropic and Gemini are reached through their OpenAI-compatible layers and are experimental until a live vision model is verified. OpenAI-compatible self-hosted servers are the tested path.
+- `bankLayouts` is a heuristic, not a per-bank layout model. Leave it off when a wrong payer is worse than a missing one.
+- `readPdf` needs a page renderer from the caller; `sharp` alone cannot rasterise PDF.
 - The shipped package is ESM only.
 
 ## License

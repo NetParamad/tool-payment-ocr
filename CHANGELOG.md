@@ -27,10 +27,10 @@
 
 ### Docs
 
-- Both READMEs are rewritten as a product overview: the problem, what the
-  package changes, a comparison against raw OCR and bank verification APIs,
-  measured results, and a three-step start. The API reference is unchanged in
-  substance and now sits in one section.
+- Both READMEs keep the original Overview / Features / Usage / API structure and
+  now lead with the product story: the cost of manual entry, a comparison
+  against raw OCR and bank verification APIs, measured results, and a
+  three-step start. The API reference is unchanged in substance.
 
 ## 0.2.0
 

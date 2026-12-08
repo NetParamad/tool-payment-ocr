@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+### Docs
+
+- Both READMEs keep the original Overview / Features / Usage / API structure and
+  now lead with the product story: the cost of manual entry, a comparison
+  against raw OCR and bank verification APIs, measured results, and a
+  three-step start. The API reference is unchanged in substance.
+
 ## 0.3.0
 
 ### Changed

@@ -79,6 +79,72 @@ export function isProviderId(id: string): id is ProviderId {
   return id in PROVIDERS
 }
 
+export type ProviderKeyHint = {
+  provider: ProviderId
+  /** Environment variable that already holds a key. */
+  env: string
+}
+
+/**
+ * Provider key variables that are already set. Lets the CLI and the service
+ * explain a missing provider instead of silently dropping the key.
+ */
+export function providerKeysPresent(
+  env: Record<string, string | undefined> = process.env,
+): ProviderKeyHint[] {
+  const hints: ProviderKeyHint[] = []
+  for (const preset of Object.values(PROVIDERS)) {
+    if (preset.apiKeyEnv && env[preset.apiKeyEnv]) {
+      hints.push({ provider: preset.id, env: preset.apiKeyEnv })
+    }
+  }
+  return hints
+}
+
+/**
+ * Explains why no engine can be built. Null means the config is usable.
+ *
+ * A reading needs a model: the QR carries only the sending bank and the
+ * reference, so amount, time and names come from the engine. A key cannot say
+ * where to send the image, so it needs a provider or an endpoint. A provider
+ * key variable has the same problem: it names the key, not the provider, so the
+ * user still has to pick one.
+ */
+export function explainMissingEngine(
+  config: EngineConfig,
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (config.provider || config.baseUrl) return null
+
+  if (config.apiKey) {
+    return [
+      "A model is required to read a slip.",
+      "An API key needs a provider or an endpoint:",
+      "  hosted:  --provider openai --api-key <key>",
+      "  custom:  --engine https://your-server.example/v1 --api-key <key>",
+      "  local:   --provider ollama   (no key needed)",
+    ].join("\n")
+  }
+
+  const hints = providerKeysPresent(env)
+  if (hints.length > 0) {
+    return [
+      "A model is required to read a slip.",
+      "An API key is set but no provider is chosen:",
+      ...hints.map((hint) => `  ${hint.env} → add --provider ${hint.provider}`),
+      "A local server needs no key: --provider ollama",
+    ].join("\n")
+  }
+
+  return [
+    "A model is required to read a slip.",
+    "Choose one:",
+    "  hosted:  --provider openai --api-key <key>",
+    "  local:   --provider ollama",
+    "  custom:  --engine http://localhost:8000/v1",
+  ].join("\n")
+}
+
 export function resolveProvider(id: string): ProviderPreset {
   if (!isProviderId(id)) {
     throw new Error(`unknown provider: ${id}. Known: ${Object.keys(PROVIDERS).join(", ")}`)

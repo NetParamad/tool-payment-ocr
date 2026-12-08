@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
   createEngineForConfig,
+  explainMissingEngine,
   PROVIDERS,
+  providerKeysPresent,
   resolveEngineOptions,
   resolveProvider,
   resolveRuntimeConfig,
@@ -98,5 +100,47 @@ describe("createEngineForConfig", () => {
 
     expect(engine.name).toBe(PROVIDERS.vllm.model)
     expect(engine.check).toBeTypeOf("function")
+  })
+})
+
+describe("providerKeysPresent", () => {
+  it("lists only provider keys that are set", () => {
+    const hints = providerKeysPresent({ OPENAI_API_KEY: "sk-test", PATH: "/bin" })
+
+    expect(hints).toEqual([{ provider: "openai", env: "OPENAI_API_KEY" }])
+  })
+
+  it("reports nothing for a local-only environment", () => {
+    expect(providerKeysPresent({})).toEqual([])
+  })
+})
+
+describe("explainMissingEngine", () => {
+  it("stays quiet when a provider or an endpoint is set", () => {
+    expect(explainMissingEngine({ provider: "openai" }, {})).toBeNull()
+    expect(explainMissingEngine({ baseUrl: "http://box:8000/v1" }, {})).toBeNull()
+  })
+
+  it("requires a model when nothing is configured", () => {
+    const message = explainMissingEngine({}, {})
+
+    expect(message).toContain("A model is required")
+    expect(message).toContain("--provider ollama")
+    expect(message).toContain("--engine")
+  })
+
+  it("explains that a key needs a provider or an endpoint", () => {
+    const message = explainMissingEngine({ apiKey: "sk-test" }, {})
+
+    expect(message).toContain("--provider openai")
+    expect(message).toContain("--engine")
+    expect(message).toContain("--provider ollama")
+  })
+
+  it("names the provider for a key variable that is set", () => {
+    const message = explainMissingEngine({}, { OPENAI_API_KEY: "sk-test" })
+
+    expect(message).toContain("OPENAI_API_KEY")
+    expect(message).toContain("--provider openai")
   })
 })

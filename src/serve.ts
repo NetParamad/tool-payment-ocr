@@ -3,6 +3,7 @@ import { createSlipServer } from "./http.js"
 import { createOpenAiFieldExtractor } from "./extract/llm.js"
 import {
   createEngineForConfig,
+  explainMissingEngine,
   resolveEngineOptions,
   resolveRuntimeConfig,
 } from "./providers.js"
@@ -14,8 +15,9 @@ const authToken = process.env.OCR_AUTH_TOKEN
 
 if (!config.baseUrl && !config.provider) {
   console.error(
-    "Set OCR_PROVIDER (openai, anthropic, gemini, openrouter, ollama, vllm, lmstudio, llamacpp) " +
-      "or OCR_BASE_URL to point at an OpenAI-compatible OCR server.",
+    explainMissingEngine(config) ??
+      "A model is required. Set OCR_PROVIDER (openai, anthropic, gemini, openrouter, " +
+        "ollama, vllm, lmstudio, llamacpp) or OCR_BASE_URL.",
   )
   process.exit(1)
 }

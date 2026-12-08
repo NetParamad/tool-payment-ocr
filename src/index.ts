@@ -34,6 +34,7 @@ export {
   isProviderId,
   resolveEngineOptions,
   resolveProvider,
+  resolveRuntimeConfig,
 } from "./providers.js"
 export type { EngineConfig, ProviderId, ProviderPreset } from "./providers.js"
 export type { FieldExtractor, FieldExtractionInput, OpenAiFieldExtractorOptions } from "./extract/llm.js"

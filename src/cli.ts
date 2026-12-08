@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { createOpenAiFieldExtractor } from "./extract/llm.js"
 import {
   createEngineForConfig,
+  explainMissingEngine,
   resolveEngineOptions,
   resolveRuntimeConfig,
 } from "./providers.js"
@@ -30,13 +31,17 @@ const USAGE = `Usage:
 Providers: openai, anthropic, gemini, openrouter, ollama, vllm, lmstudio, llamacpp
 
 Examples:
-  tool-payment-ocr read slip.png --json
+  tool-payment-ocr read slip.png --provider ollama --json
   tool-payment-ocr read slip.png --provider openai --model gpt-4o-mini
-  tool-payment-ocr read slip.png --engine http://localhost:8080/v1
-  tool-payment-ocr read slip.png --provider ollama --ai-fields
+  tool-payment-ocr read slip.png --engine http://localhost:8080/v1 --ai-fields
 
 Environment: OCR_PROVIDER, OCR_BASE_URL, OCR_MODEL, OCR_API_KEY,
-OCR_TIMEOUT_MS, OCR_AI_FIELDS. Flags win over environment.`
+OCR_TIMEOUT_MS, OCR_AI_FIELDS. Flags win over environment.
+
+A model is required. Choose one:
+  hosted:  --provider openai --api-key <key>
+  local:   --provider ollama   (no key needed)
+  custom:  --engine <base-url> --api-key <key>`
 
 const VALUE_FLAGS: Record<string, keyof CliOptions> = {
   "--engine": "baseUrl",
@@ -143,14 +148,6 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     return 2
   }
 
-  let bytes: Buffer
-  try {
-    bytes = await readFile(options.file)
-  } catch (error) {
-    io.err(`cannot read ${options.file}: ${error instanceof Error ? error.message : String(error)}\n`)
-    return 1
-  }
-
   const config = resolveRuntimeConfig({
     ...(options.provider !== null ? { provider: options.provider } : {}),
     ...(options.baseUrl !== null ? { baseUrl: options.baseUrl } : {}),
@@ -159,10 +156,24 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     ...(options.timeoutMs !== null ? { timeoutMs: options.timeoutMs } : {}),
   })
 
+  const missingEngine = explainMissingEngine(config)
+  if (missingEngine) {
+    io.err(`${missingEngine}\n`)
+    return 2
+  }
+
   const aiFields =
     options.aiFields ?? ["1", "true"].includes(process.env.OCR_AI_FIELDS ?? "")
-  const hasEngineConfig = Boolean(config.provider || config.baseUrl)
-  const engine = hasEngineConfig ? createEngineForConfig(config) : undefined
+
+  let bytes: Buffer
+  try {
+    bytes = await readFile(options.file)
+  } catch (error) {
+    io.err(`cannot read ${options.file}: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
+  }
+
+  const engine = createEngineForConfig(config)
   const fieldExtractor = aiFields
     ? createOpenAiFieldExtractor(resolveEngineOptions(config))
     : undefined

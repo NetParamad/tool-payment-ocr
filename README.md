@@ -3,70 +3,79 @@
 <h1 align="center">tool-payment-ocr</h1>
 
 <p align="center">
-  Read a Thai payment slip from an image and get back the fields, each tagged with how much you should trust it.
+  <strong>Turn a Thai payment slip into clean, trusted data — in minutes, not months.</strong>
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/tool-payment-ocr"><strong>npmjs.com/package/tool-payment-ocr</strong></a>
+  QR-anchored OCR that tells you which field to trust. Ships as a library, a CLI, and an HTTP service.<br>
+  Use a hosted API key or run the model locally on your own hardware.
 </p>
 
 <p align="center">
-  <a href="#overview">Overview</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#install">Install</a> ·
-  <a href="#usage">Usage</a> ·
-  <a href="#api">API</a> ·
-  <a href="#tech-stack">Tech stack</a> ·
-  <a href="#project-structure">Structure</a> ·
-  <a href="#development">Development</a> ·
-  <a href="#caveats">Caveats</a>
+  <a href="https://www.npmjs.com/package/tool-payment-ocr"><img alt="npm version" src="https://img.shields.io/npm/v/tool-payment-ocr.svg"></a>
+  <a href="https://www.npmjs.com/package/tool-payment-ocr"><img alt="npm downloads" src="https://img.shields.io/npm/dm/tool-payment-ocr.svg"></a>
+  <img alt="license" src="https://img.shields.io/npm/l/tool-payment-ocr.svg">
+  <img alt="node" src="https://img.shields.io/node/v/tool-payment-ocr.svg">
+  <img alt="tests" src="https://img.shields.io/badge/tests-190%2B-brightgreen.svg">
 </p>
 
----
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#why-not-just-ocr">Comparison</a> ·
+  <a href="#works-with-every-thai-bank">Banks</a> ·
+  <a href="#api-reference">API</a> ·
+  <a href="#honest-limits">Limits</a>
+</p>
 
-## Overview
+> **Reading is not verification.** A valid CRC proves nothing — anyone can build a payload that passes. To confirm money actually moved, pair this package with a bank API. This package tells you what the slip says, and how much of it you can trust.
 
-`tool-payment-ocr` reads the QR on a Thai payment slip first — no model, no network — and uses OCR only for the fields the QR does not carry. The QR printed on a slip is a **Slip Verify mini-QR**: it holds the sending bank and the transaction reference, and nothing about the amount, names or time. Everything else has to come from the printed text.
-
-Every reading carries a per-field confidence, a list of warnings, and one `needsReview` flag, so a caller can branch on trust without inventing thresholds.
+```bash
+npm install tool-payment-ocr
+```
 
 ```ts
 import { readSlip, typhoonEngine } from 'tool-payment-ocr'
 
-const reading = await readSlip(pngBuffer, {
+const reading = await readSlip(slipImage, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
 })
 
-reading.fields?.amount        // { minor: 123450, currency: 'THB' } — satang, integer
-reading.fields?.paidAt?.iso   // '2024-01-02T05:57:00.000Z'
-reading.needsReview           // false
+reading.fields?.amount   // { minor: 123450, currency: 'THB' } — satang, integer
+reading.needsReview      // false — the reading is clean enough to auto-approve
 ```
 
-> Reading a slip is not verifying a transaction. The CRC in a slip QR is not a signature — anyone can build a payload that passes. Confirming that money moved requires a bank API.
+---
 
-- Author: Paramad Choocherdrattana (NetParamad)
-- GitHub: <https://github.com/NetParamad/tool-payment-ocr>
-- npm: <https://www.npmjs.com/package/tool-payment-ocr>
+## The problem
 
-## Features
+Manual slip entry is the most expensive line in any Thai payment workflow.
 
-- **QR first, always** — a readable slip-verify QR yields the issuer and reference with 0.99 confidence, with no engine and no network call.
-- **Pluggable engine** — any OpenAI-compatible vision endpoint works; Typhoon OCR is the default self-host target, and every adapter must pass the contract suite.
-- **AI model presets** — OpenAI, Anthropic, Gemini, OpenRouter and local Ollama, vLLM, LM Studio and llama.cpp, all through one adapter, with retry and a `/models` health probe.
-- **AI cross-check** — opt in and the extractor reads every field; the parser stays authoritative and a disagreement becomes `parser-extractor-mismatch`.
-- **Hybrid extraction** — a label-driven parser handles the common layout for free; a schema-constrained second call runs only for fields the parse missed or read weakly, and can never overwrite a parsed value.
-- **Cross-check** — when the QR and the printed text disagree on a field, the QR value is kept and `qr-engine-mismatch` names the field.
-- **One review flag** — required fields that are missing, weakly read, or disagreeing always set `needsReview`; a clean slip does not.
-- **Integer money** — amounts are satang, never floats; `paidAt` carries both ISO 8601 UTC and the original Thai display string.
-- **Never throws** — a bad image, an unreadable QR, a dead engine, or a throwing adapter all become warnings plus a flagged reading.
-- **Stable fingerprint** — SHA-256 of `issuer|refNo`, falling back to the image bytes, so the same slip dedupes across re-encodes.
-- **Batch and HTTP** — `readSlips` keeps a bounded number in flight; the same reading is served over `node:http` for non-TypeScript callers.
-- **CLI** — `tool-payment-ocr read slip.png --provider ollama --json`, with the same flags and `OCR_*` environment variables as the service.
-- **Optional cache and PDF** — cache readings by fingerprint, and read a multi-page PDF by supplying a page renderer.
-- **Corpus harness** — one command reports per-field accuracy per bank on sanitized fixtures, against a replay engine or a real one.
-- **Interop-tested** — QR parsing is delegated to [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay), so both packages agree on TLV, CRC and payment QRs.
+- One mistyped digit is a real, unrecoverable loss.
+- Every bank prints a different slip: different labels, fonts, dates, and layouts.
+- A raw vision model returns a paragraph of text — plus a plausible amount it invented.
+- Building it yourself means TLV, CRC, Thai dates, Thai digits, bank codes, and a review policy. That is months of work before the first real slip.
 
-## Install
+`tool-payment-ocr` does that part. You get structured fields, a confidence value per field, and one flag that says whether a human should look — so you ship auto-approval with a number behind it, not a guess.
+
+## Why teams pick it
+
+| You get | What it changes |
+| --- | --- |
+| **QR first** | The slip-verify QR gives the issuer and reference at `0.99` confidence before any model is called. The model fills only what the QR cannot carry — fewer tokens, fewer hallucinations. |
+| **Per-field confidence** | Route clean slips straight through and send only the doubtful ones to review. No hand-tuned thresholds required. |
+| **One `needsReview` flag** | Missing, weakly read, or conflicting required fields set it. A clean slip does not. Your queue stays small. |
+| **Every Thai bank** | 38 BOT sending-bank codes, domestic and foreign branches, plus printed-name recognition in Thai and English. |
+| **Your model, your rules** | Any OpenAI-compatible vision endpoint — a hosted key or a local server. Same interface, no vendor lock-in. |
+| **Never throws** | A bad image, a dead engine, or a throwing adapter becomes a warned reading. Your batch never dies on one file. |
+| **Integer money** | Amounts are satang, never floats. `paidAt` holds ISO 8601 UTC and the original Thai display string. |
+| **Stable fingerprint** | SHA-256 of `issuer\|refNo` (or the image bytes) makes the same slip dedupe across re-encodes. |
+| **Cross-check built in** | When QR and printed text disagree, the QR wins and `qr-engine-mismatch` names the field. |
+| **Batch, HTTP, CLI** | One reading per input in order; the same reading over `node:http`; the same reading from a shell. |
+| **MIT, no per-slip fee** | You pay for your model or your GPU — not for a per-call license. |
+
+## Quick start
+
+### 1. Install
 
 ```bash
 npm install tool-payment-ocr
@@ -74,28 +83,215 @@ npm install tool-payment-ocr
 
 Requires Node.js 20+ (`sharp` is a native dependency).
 
-## Usage
-
-### Read a slip image
+### 2. Read one slip
 
 ```ts
-import { readSlip, typhoonEngine, typhoonFieldExtractor } from 'tool-payment-ocr'
+import { readSlip, typhoonEngine } from 'tool-payment-ocr'
 
-const reading = await readSlip(imageBuffer, {
+const reading = await readSlip(slipImage, {
   engine: typhoonEngine({ baseUrl: 'http://localhost:8000/v1' }),
-  fieldExtractor: typhoonFieldExtractor({ baseUrl: 'http://localhost:8000/v1' }),
 })
 
 if (reading.needsReview) {
-  console.log(reading.warnings)
+  console.log(reading.warnings) // branch on warning.code, never on message text
+} else {
+  await savePayment(reading.fields)
 }
 ```
 
-`fieldExtractor` is optional. Without it, fields the parser cannot find stay missing rather than being guessed by a second model call.
+Abridged output:
 
-Omitting `engine` is valid: the reading then contains only what the QR carries, and `needsReview` is always `true` because the amount and time are absent.
+```json
+{
+  "fields": {
+    "issuer": "Kasikornbank",
+    "refNo": "KTB2610021042000123",
+    "amount": { "minor": 123450, "currency": "THB" },
+    "paidAt": { "iso": "2024-01-02T05:57:00.000Z", "display": "02/01/2567 12:57" },
+    "payer": "นายสมชาย ใจดี",
+    "payee": "บริษัท ตัวอย่าง จำกัด",
+    "channel": "K PLUS",
+    "fee": null
+  },
+  "confidence": { "issuer": 0.99, "refNo": 0.99, "amount": 0.8, "paidAt": 0.8 },
+  "warnings": [],
+  "needsReview": false,
+  "source": { "qr": "read", "engine": "typhoon-ocr" }
+}
+```
 
-### Read a QR payload scanned elsewhere
+### 3. Or skip the code
+
+```bash
+npx tool-payment-ocr read slip.png --provider ollama --json
+```
+
+## Choose your model
+
+A model is required — the QR holds only the bank and the reference. Pick the trade-off you want:
+
+| Path | Presets | Best when | Cost |
+| --- | --- | --- | --- |
+| **Local** | `ollama`, `vllm`, `lmstudio`, `llamacpp` | Slip images are personal data and must not leave your network | Your GPU, no per-slip fee |
+| **Hosted** | `openai`, `anthropic`, `gemini`, `openrouter` | You want to ship today with no hardware | Per-token API pricing |
+
+Both paths use the same adapter, the same retry policy, and the same `/models` health probe. Switching is a one-line change.
+
+```bash
+# local, no API key
+npx tool-payment-ocr read slip.png --provider ollama --ai-fields
+
+# hosted, with an API key
+OPENAI_API_KEY=sk-... npx tool-payment-ocr read slip.png --provider openai
+
+# any OpenAI-compatible server
+npx tool-payment-ocr read slip.png --engine http://localhost:8000/v1 --json
+```
+
+Self-host the default target with vLLM:
+
+```bash
+vllm serve typhoon-ai/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8000
+```
+
+`typhoon-ocr1.5-2b` needs roughly 4.8 GB VRAM, the 3B variant about 8.4 GB, the 7B variant 24 GB or more.
+
+## Why not just OCR?
+
+| | Raw vision model | Bank verification API | `tool-payment-ocr` |
+| --- | --- | --- | --- |
+| Structured fields instead of prose | No | Yes | **Yes** |
+| Confidence per field | No | N/A | **Yes** |
+| Works on any image you already hold | Yes | No — your own transactions only | **Yes** |
+| Runs offline / self-hosted | Yes | No | **Yes** |
+| Tells you what the slip says | Roughly | Yes | **Yes** |
+| Confirms money actually moved | No | Yes | **No — by design** |
+| Per-slip vendor fee | No | Yes | **No** |
+| Time to first working integration | Days of parsing | Contract and onboarding | **One function call** |
+
+Use this to read and triage. Use a bank API to settle. They solve different problems.
+
+## Measured, not promised
+
+- **190+ automated tests** across 17 files, strict TypeScript, and a contract suite every engine adapter must pass.
+- **Bundled corpus**: 5 banks × 3 image conditions. The pipeline scores 100% on issuer, reference, amount, and time against the replay engine.
+- **38 BOT bank codes** and **14 warning codes**, each with a test.
+- **Interop-tested** against [`tool-promptpay`](https://www.npmjs.com/package/tool-promptpay) for TLV, CRC, and payment QRs.
+- **Never-throws contract** enforced in tests, not just documented.
+
+Reproduce it yourself:
+
+```bash
+pnpm check
+pnpm corpus --strict
+```
+
+Measure a real model instead of the replay engine:
+
+```bash
+SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus
+```
+
+## Works with every Thai bank
+
+Issuer recognition uses the BOT three-digit sending-bank code in the QR and the bank name printed on the slip. A layout we have never seen still reads through the model's transcription.
+
+| Code | Bank | Code | Bank |
+| --- | --- | --- | --- |
+| `001` | Bank of Thailand | `033` | Government Housing Bank |
+| `002` | Bangkok Bank | `034` | Bank for Agriculture and Agricultural Cooperatives |
+| `004` | Kasikornbank | `035` | Export-Import Bank of Thailand |
+| `006` | Krung Thai Bank | `039` | Mizuho Bank |
+| `008` | JPMorgan Chase | `045` | BNP Paribas |
+| `009` | OCBC Bank | `052` | Bank of China |
+| `010` | MUFG Bank | `066` | Islamic Bank of Thailand |
+| `011` | TMBThanachart Bank | `067` | TISCO Bank |
+| `014` | Siam Commercial Bank | `069` | Kiatnakin Phatra Bank |
+| `017` | Citibank | `070` | ICBC (Thai) |
+| `018` | Sumitomo Mitsui Banking Corporation | `071` | Thai Credit Bank |
+| `020` | Standard Chartered Bank (Thai) | `073` | Land and Houses Bank |
+| `022` | CIMB Thai Bank | `079` | ANZ Bank (Thai) |
+| `023` | RHB Bank | `080` | Sumitomo Mitsui Trust Bank (Thai) |
+| `024` | United Overseas Bank | `088` | CLICX Bank |
+| `025` | Bank of Ayudhya | `098` | SME Development Bank of Thailand |
+| `026` | Mega International Commercial Bank | | |
+| `027` | Bank of America | | |
+| `029` | Indian Overseas Bank | | |
+| `030` | Government Savings Bank | | |
+| `031` | HSBC | | |
+| `032` | Deutsche Bank | | |
+
+An unknown code is never guessed: the reading keeps a null issuer and raises `issuer-unknown`. Add the code to `src/banks.ts` when a new institution appears.
+
+## How it works
+
+1. **QR first** — the slip-verify mini-QR yields the issuer and reference at `0.99` confidence. No model, no network.
+2. **Model second** — a vision model transcribes the printed text; a label-driven parser turns it into fields. A schema-constrained second call fills only what the parser missed, and can never overwrite a parsed value.
+3. **Policy last** — QR and text are merged (QR wins on conflict), each field keeps its confidence, and one `needsReview` flag is set when a required field is missing, weak, or disagreeing.
+
+That order is the product: the cheapest and most reliable source runs first, and the model only spends tokens where it adds information.
+
+## Who it is for
+
+- **Fintech and wallets** — verify top-ups and transfer slips before crediting a balance.
+- **Accounting and AP** — turn a folder of payment slips into ledger entries.
+- **E-commerce and marketplaces** — reconcile seller payouts and customer claims.
+- **Expense and back office** — batch-process claims, then review only what the flag marks.
+- **Any team with a pile of images** — library, CLI, or a small internal HTTP service.
+
+## Run it three ways
+
+### As a library
+
+```ts
+import { readSlip, readSlips, typhoonEngine, typhoonFieldExtractor } from 'tool-payment-ocr'
+
+const engine = typhoonEngine({ baseUrl: 'http://localhost:8000/v1' })
+
+const one = await readSlip(imageBuffer, {
+  engine,
+  fieldExtractor: typhoonFieldExtractor({ baseUrl: 'http://localhost:8000/v1' }),
+})
+
+const many = await readSlips(buffers, { engine, concurrency: 4 })
+// one reading per input, in input order; one bad file costs one slot, not the batch
+```
+
+### As a command
+
+```bash
+tool-payment-ocr read slip.png --json --provider ollama --ai-fields
+```
+
+Flags: `--json`, `--provider`, `--engine`, `--model`, `--api-key`, `--timeout`, `--ai-fields` / `--no-ai-fields`.
+
+Environment fallbacks: `OCR_PROVIDER`, `OCR_BASE_URL`, `OCR_MODEL`, `OCR_API_KEY`, `OCR_TIMEOUT_MS`, `OCR_AI_FIELDS`. A provider also reads its own key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`). Flags win over environment.
+
+### As a service
+
+```bash
+OCR_PROVIDER=ollama PORT=8787 tool-payment-ocr-serve
+# hosted: the provider reads its own key
+OPENAI_API_KEY=sk-... OCR_PROVIDER=openai PORT=8787 tool-payment-ocr-serve
+# any OpenAI-compatible server
+OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
+# optionally require a bearer token
+OCR_AUTH_TOKEN=secret PORT=8787 tool-payment-ocr-serve
+```
+
+A model is required: set `OCR_PROVIDER` or `OCR_BASE_URL`. A key on its own is a startup error, so a missing model never becomes a silent QR-only server.
+
+| Route | Body | Response |
+| --- | --- | --- |
+| `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
+| `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [SlipReading, ...] }` |
+| `GET /health` | — | `{ "ok": true }` or `{ "ok": true, "engine": { "ok": true, "model": "..." } }` |
+
+With `OCR_AUTH_TOKEN` set, the read routes require `Authorization: Bearer <token>`; `/health` and preflight stay open. CORS and `x-request-id` are on by default. A malformed request gets 4xx; a slip that cannot be read gets 200 with a flagged reading. The service never writes an image to disk and never logs image content. Bodies are capped at 10 MiB.
+
+## Reading a QR without a model
+
+If you already have the payload from a scanner, you need no image and no engine:
 
 ```ts
 import { readSlipQr } from 'tool-payment-ocr'
@@ -103,9 +299,7 @@ import { readSlipQr } from 'tool-payment-ocr'
 const reading = readSlipQr(payloadFromScanner) // synchronous
 ```
 
-### Work with tool-promptpay
-
-`tool-payment-ocr` uses `tool-promptpay` as the single source of TLV, CRC and payment-QR parsing. Pass a payload string or the object its `parse()` returns.
+`readSlipQr` accepts a payload string or any object carrying the original payload in `raw` — which is what `tool-promptpay`'s `parse()` returns.
 
 ```ts
 import { generate, parse } from 'tool-promptpay'
@@ -122,85 +316,11 @@ readSlipQr(payload).fields?.amount       // { minor: 125050, currency: 'THB' }
 readSlipQr(parse(payload)).fields?.refNo // 'INV001' — same reading, same fingerprint
 ```
 
-### Read many slips
+All TLV, CRC, and payment-QR parsing is delegated to `tool-promptpay`, so both packages always agree.
 
-```ts
-import { readSlips } from 'tool-payment-ocr'
+Omitting `engine` from `readSlip` is valid only when you want the QR fields alone: the reading then holds the issuer and reference, and `needsReview` is always `true` because the amount and time are absent. The CLI and the HTTP service require a model; pass `--provider` or `--engine`.
 
-const readings = await readSlips(buffers, { engine, concurrency: 4 })
-// one reading per input, in input order; one bad file costs one slot, not the batch
-```
-
-### Use an AI model provider
-
-The engine seam accepts any OpenAI-compatible vision endpoint. Presets cover hosted and local servers:
-
-| Provider | Base URL | Default model |
-| --- | --- | --- |
-| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| `anthropic` | `https://api.anthropic.com/v1` | `claude-3-5-sonnet-latest` |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` |
-| `openrouter` | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
-| `ollama` | `http://localhost:11434/v1` | `llama3.2-vision` |
-| `vllm` | `http://localhost:8000/v1` | `typhoon-ocr` |
-| `lmstudio` | `http://localhost:1234/v1` | `local-model` |
-| `llamacpp` | `http://localhost:8080/v1` | `local-model` |
-
-Anthropic and Gemini go through their OpenAI-compatible layers and are marked **experimental**; verify vision support with your model before relying on them.
-
-```ts
-import {
-  createEngineForConfig,
-  createOpenAiFieldExtractor,
-  resolveEngineOptions,
-  readSlip,
-} from 'tool-payment-ocr'
-
-const config = { provider: 'ollama' } as const
-
-const reading = await readSlip(imageBuffer, {
-  engine: createEngineForConfig(config),
-  fieldExtractor: createOpenAiFieldExtractor(resolveEngineOptions(config)),
-  aiFields: true,
-})
-```
-
-`aiFields` asks the model for every field, not only the ones the parser missed. The parser stays authoritative: a disagreement adds `parser-extractor-mismatch` and sets `needsReview`, while the parsed value is kept.
-
-### Command line
-
-```bash
-npx tool-payment-ocr read slip.png --json
-npx tool-payment-ocr read slip.png --provider openai --model gpt-4o-mini
-npx tool-payment-ocr read slip.png --provider ollama --ai-fields
-npx tool-payment-ocr read slip.png --engine http://localhost:8080/v1 --timeout 15000
-```
-
-Flags: `--json`, `--provider`, `--engine`, `--model`, `--api-key`, `--timeout`, `--ai-fields` / `--no-ai-fields`.
-
-Environment fallbacks: `OCR_PROVIDER`, `OCR_BASE_URL`, `OCR_MODEL`, `OCR_API_KEY`, `OCR_TIMEOUT_MS`, `OCR_AI_FIELDS`. A provider also reads its own key variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`). Flags win over environment.
-
-### Run the HTTP service
-
-```bash
-OCR_PROVIDER=ollama PORT=8787 tool-payment-ocr-serve
-# or point at any OpenAI-compatible server
-OCR_BASE_URL=http://localhost:8000/v1 PORT=8787 tool-payment-ocr-serve
-# optionally require a bearer token
-OCR_AUTH_TOKEN=secret PORT=8787 tool-payment-ocr-serve
-```
-
-| Route | Body | Response |
-| --- | --- | --- |
-| `POST /read` | raw image, `content-type: image/*` | `SlipReading` |
-| `POST /read-batch` | `{ "images": ["<base64>", ...] }` | `{ "readings": [SlipReading, ...] }` |
-| `GET /health` | — | `{ "ok": true }` or `{ "ok": true, "engine": { "ok": true, "model": "..." } }` |
-
-When `OCR_AUTH_TOKEN` is set, the read routes require `Authorization: Bearer <token>`; `/health` and preflight stay open. CORS and `x-request-id` are enabled by default.
-
-A malformed request gets 4xx. A slip that cannot be read gets 200 with a flagged reading. The service never writes an image to disk and never logs image content. Bodies are capped at 10 MiB.
-
-## API
+## API reference
 
 ### `readSlip(input, options?): Promise<SlipReading>`
 
@@ -222,7 +342,7 @@ type ReadSlipOptions = {
 
 ### `readSlipQr(input, options?): SlipReading`
 
-Reads a QR payload without an image and without an engine. Accepts a string or any object carrying the original payload in `raw` — which is what `tool-promptpay`'s `parse()` returns.
+Reads a QR payload without an image and without an engine. Synchronous.
 
 ### `readSlips(inputs, options?): Promise<SlipReading[]>`
 
@@ -246,13 +366,46 @@ const readings = await readPdf(pdfBuffer, {
 
 `PROVIDERS` lists the presets. `createEngineForConfig` builds an engine from `{ provider, baseUrl?, model?, apiKey?, timeoutMs? }`, and `resolveEngineOptions` returns the same resolved options for a field extractor.
 
+| Provider | Base URL | Default model |
+| --- | --- | --- |
+| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| `anthropic` | `https://api.anthropic.com/v1` | `claude-3-5-sonnet-latest` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.0-flash` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` |
+| `ollama` | `http://localhost:11434/v1` | `llama3.2-vision` |
+| `vllm` | `http://localhost:8000/v1` | `typhoon-ocr` |
+| `lmstudio` | `http://localhost:1234/v1` | `local-model` |
+| `llamacpp` | `http://localhost:8080/v1` | `local-model` |
+
 | Export | Purpose |
 | --- | --- |
 | `PROVIDERS` | OpenAI, Anthropic, Gemini, OpenRouter, Ollama, vLLM, LM Studio, llama.cpp |
+| `isProviderId(id)` | Narrows a string to a known provider id |
 | `resolveProvider(id)` | One preset, or a clear error listing the known ids |
 | `resolveEngineOptions(config)` | Preset plus overrides, as adapter options |
 | `createEngineForConfig(config)` | The same thing as a ready `Engine` |
 | `resolveRuntimeConfig(flags?, env?)` | Flags over `OCR_*`, including a provider's own key variable |
+
+```ts
+import {
+  createEngineForConfig,
+  createOpenAiFieldExtractor,
+  resolveEngineOptions,
+  readSlip,
+} from 'tool-payment-ocr'
+
+const config = { provider: 'ollama' } as const
+
+const reading = await readSlip(imageBuffer, {
+  engine: createEngineForConfig(config),
+  fieldExtractor: createOpenAiFieldExtractor(resolveEngineOptions(config)),
+  aiFields: true,
+})
+```
+
+`aiFields` asks the model for every field, not only the ones the parser missed. The parser stays authoritative: a disagreement adds `parser-extractor-mismatch` and sets `needsReview`, while the parsed value is kept.
+
+Anthropic and Gemini go through their OpenAI-compatible layers and are marked **experimental**; verify vision support with your model before relying on them.
 
 ### `SlipReading`
 
@@ -359,19 +512,11 @@ Every adapter must pass `test/contract/engine-contract.ts`. Requests retry timeo
 | `model` | `typhoon-ocr` |
 | `timeoutMs` | `60000` |
 | `apiKey` | none |
-| `name` | the model name |
+| `name` | the model name (`typhoon-ocr` for `typhoonEngine`) |
 | `prompt` | transcription prompt |
 | `fetch` | global `fetch` |
 | `maxRetries` | `2` (timeouts, 5xx and 429) |
 | `retryDelayMs` | `200`, doubling per retry |
-
-Self-host it with vLLM:
-
-```bash
-vllm serve typhoon-ai/typhoon-ocr1.5-2b --served-model-name typhoon-ocr --port 8000
-```
-
-`typhoon-ai/typhoon-ocr2-2b` works the same way on vLLM 0.30 or newer.
 
 ### `typhoonFieldExtractor(options?)` / `createOpenAiFieldExtractor(options?)`
 
@@ -461,10 +606,12 @@ test/
   engine.test.ts            adapter + contract suite + retry/health
   extract.test.ts           parse, skip, fill, failure
   ai-fields.test.ts         every-field cross-check, parser wins
+  normalize.test.ts         Thai digits, money and dates
   cli.test.ts               arg parsing and a real endpoint
   p1.test.ts                standalone date, bank layouts, thresholds, cache
   pdf.test.ts               multi-page renderer seam
   providers.test.ts         presets and env resolution
+  banks.test.ts             BOT codes and printed bank names
   merge.test.ts             QR/engine agreement and conflict
   policy.test.ts            confidence and needsReview
   promptpay.test.ts         interop with tool-promptpay
@@ -494,8 +641,6 @@ pnpm install
 pnpm check
 ```
 
-### Scripts
-
 | Command | Description |
 | --- | --- |
 | `pnpm test` | Run the Vitest suite |
@@ -506,26 +651,40 @@ pnpm check
 | `pnpm corpus` | Report accuracy per field per bank |
 | `pnpm corpus --strict` | Also fail when any field mismatches |
 
-Point the corpus at a real engine to measure the model rather than the pipeline:
+## Honest limits
 
-```bash
-SLIP_OCR_ENGINE_URL=http://localhost:8000/v1 pnpm corpus
-```
+We would rather you know these before you ship:
 
-## Caveats
-
-- A slip QR carries only the sending bank and the transaction reference. It cannot tell you the amount or the time — that must come from the text or a bank API.
-- A valid CRC is not proof of payment. Build a payload that passes CRC is trivial; a real check needs the bank.
-- Reading is not verification. Treat `needsReview: true` as "a human should look", not as fraud detection. Full forgery detection is out of scope.
+- A slip QR carries only the sending bank and the transaction reference. The amount and time must come from the model or a bank API.
+- A valid CRC is not proof of payment. Confirming that money moved requires the bank.
+- Reading is not verification. `needsReview: true` means "a human should look", not "this is fraud".
+- The bank table is finite. A new or unlisted institution keeps a null issuer with `issuer-unknown`; add its BOT code to `src/banks.ts`.
 - Slip images contain personal data. The library sends an image only to the engine you pass, and the service does not log image content — but self-host Typhoon for production, because the hosted API keeps usage data to improve the model.
-- `typhoon-ocr1.5-2b` needs roughly 4.8 GB VRAM. The 3B variant needs about 8.4 GB, and the 7B variant 24 GB or more.
 - A wrong amount is worse than a missing one: the parser never guesses an amount from an unlabelled number.
 - The bundled corpus is synthetic. Drop sanitized real slips into the same layout; the harness rejects any long number that is not the reference.
-- Anthropic and Gemini are reached through their OpenAI-compatible layers and are experimental until a live vision model is verified. OpenAI-compatible self-hosted servers are the tested path.
+- Anthropic and Gemini are experimental until a live vision model is verified. OpenAI-compatible self-hosted servers are the tested path.
 - `bankLayouts` is a heuristic, not a per-bank layout model. Leave it off when a wrong payer is worse than a missing one.
 - `readPdf` needs a page renderer from the caller; `sharp` alone cannot rasterise PDF.
 - The shipped package is ESM only.
 
+## Get started
+
+```bash
+npm install tool-payment-ocr
+```
+
+1. Pick your model: local for privacy, hosted for speed.
+2. Read one slip with the three-line example above.
+3. Wire `needsReview` into your queue and let the clean readings through.
+
+MIT licensed. No per-slip fee. Questions, or a bank we do not cover yet? [Open an issue](https://github.com/NetParamad/tool-payment-ocr/issues).
+
 ## License
 
 MIT (see [LICENSE](LICENSE)).
+
+---
+
+- Author: Paramad Choocherdrattana (NetParamad)
+- GitHub: <https://github.com/NetParamad/tool-payment-ocr>
+- npm: <https://www.npmjs.com/package/tool-payment-ocr>

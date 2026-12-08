@@ -116,23 +116,14 @@ describe("runCli", () => {
     await rm(await tmp, { recursive: true, force: true })
   })
 
-  it("writes a reading as JSON for a real image", async () => {
-    const dir = await tmp
-    const file = join(dir, "blank.png")
-    await writeFile(
-      file,
-      await sharp({ create: { width: 200, height: 200, channels: 3, background: "#fff" } })
-        .png()
-        .toBuffer(),
-    )
+  it("requires a model before reading a file", async () => {
     const io = captureIo()
 
-    const code = await runCli(["read", file, "--json"], io)
+    const code = await runCli(["read", "slip.png", "--json"], io)
 
-    expect(code).toBe(0)
-    const reading = JSON.parse(io.outText()) as { source: { qr: string }, needsReview: boolean }
-    expect(reading.source.qr).toBe("absent")
-    expect(reading.needsReview).toBe(true)
+    expect(code).toBe(2)
+    expect(io.errText()).toContain("A model is required")
+    expect(io.errText()).toContain("--provider ollama")
   })
 
   it("returns a usage exit code for bad arguments", async () => {
@@ -140,6 +131,29 @@ describe("runCli", () => {
 
     expect(await runCli(["read"], io)).toBe(2)
     expect(io.errText()).toContain("Usage")
+  })
+
+  it("explains a key that has no provider or endpoint", async () => {
+    const io = captureIo()
+
+    expect(await runCli(["read", "slip.png", "--api-key", "sk-test"], io)).toBe(2)
+    expect(io.errText()).toContain("--provider openai")
+  })
+
+  it("explains a provider key variable that has no provider", async () => {
+    const previous = process.env.OPENAI_API_KEY
+    process.env.OPENAI_API_KEY = "sk-test"
+
+    try {
+      const io = captureIo()
+
+      expect(await runCli(["read", "slip.png"], io)).toBe(2)
+      expect(io.errText()).toContain("OPENAI_API_KEY")
+      expect(io.errText()).toContain("--provider openai")
+    } finally {
+      if (previous === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = previous
+    }
   })
 
   it("sends the image to the configured AI endpoint", async () => {
@@ -199,6 +213,26 @@ describe("runCli", () => {
       expect(reading.source.engine).toBe("fake-vision")
       expect(reading.fields.amount.minor).toBe(25000)
       expect(seen[0]).toBe("Bearer secret")
+
+      const localIo = captureIo()
+      const localCode = await runCli(
+        [
+          "read",
+          file,
+          "--json",
+          "--engine",
+          `http://127.0.0.1:${address.port}/v1`,
+          "--model",
+          "fake-vision",
+        ],
+        localIo,
+      )
+
+      expect(localCode).toBe(0)
+      expect(seen[1]).toBe("")
+      expect((JSON.parse(localIo.outText()) as { source: { engine: string } }).source.engine).toBe(
+        "fake-vision",
+      )
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }

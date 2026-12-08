@@ -308,11 +308,10 @@ async function readWithEngine(
 ): Promise<EngineRead> {
   const extractor = options.fieldExtractor
   const threshold = options.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
-  const prepared = await prepareForEngine(bytes)
-
   let result
   const engineStart = performance.now()
   try {
+    const prepared = await prepareForEngine(bytes)
     result = await engine.read({ bytes: prepared.bytes, mimeType: prepared.mimeType })
   } catch (error) {
     return {

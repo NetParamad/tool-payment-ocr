@@ -1,12 +1,36 @@
 # Changelog
 
-## 0.2.1
+## 0.3.0
+
+### Changed
+
+- A model is required: the CLI now exits with usage help when no provider or
+  endpoint is set, matching the service. Library callers can still ask for the
+  QR fields alone by omitting `engine`.
+- Issuer recognition covers all BOT sending-bank codes, domestic banks and
+  foreign branches, with a printed-name pattern for every entry.
+
+### Added
+
+- `resolveRuntimeConfig` is exported, matching what the README already documented.
 
 ### Fixed
 
-- The CLI now detects its entry point through the npm bin symlink, so
+- The CLI detects its entry point through the npm bin symlink, so
   `tool-payment-ocr read ...` and `npx tool-payment-ocr` run instead of exiting
   silently with status 0.
+- An API key with no provider or endpoint is a usage error in the CLI and a
+  startup error in the service, instead of a silent QR-only read. A provider key
+  variable such as `OPENAI_API_KEY` names the provider to add.
+- `readSlip` also turns an image-preprocessing failure into an
+  `engine-unavailable` warning, so its "never throws" contract holds.
+
+### Docs
+
+- Both READMEs are rewritten as a product overview: the problem, what the
+  package changes, a comparison against raw OCR and bank verification APIs,
+  measured results, and a three-step start. The API reference is unchanged in
+  substance and now sits in one section.
 
 ## 0.2.0
 

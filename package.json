@@ -1,6 +1,6 @@
 {
   "name": "tool-payment-ocr",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Read Thai payment slips from an image and report how much each field can be trusted.",
   "type": "module",
   "sideEffects": false,
